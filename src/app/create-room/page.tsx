@@ -7,6 +7,7 @@ import { Clock, KeyRound, Lock, Sliders, Sparkles } from 'lucide-react';
 import { AppNavbar } from '@/components/navigation/AppNavbar';
 import { ActionButton, GlassCard } from '@/components/ui/primitives';
 import {
+  BLITZ_OUTDOOR_SHRINK_INTERVAL_SECONDS,
   DEFAULT_ARENA_RADIUS_METERS,
   DEFAULT_MATCH_DURATION_SECONDS,
   DEFAULT_PLAY_AREA_METERS,
@@ -205,7 +206,23 @@ function CreateRoomInner() {
                   <Clock className="h-4 w-4" />
                   Safe Zone Shrink Interval (3 Bounded Stages)
                 </div>
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShrinkInterval(BLITZ_OUTDOOR_SHRINK_INTERVAL_SECONDS)
+                    }
+                    className={`rounded-xl border p-3 text-left text-xs transition ${
+                      shrinkInterval === BLITZ_OUTDOOR_SHRINK_INTERVAL_SECONDS
+                        ? 'border-cyan-400 bg-cyan-400/15 text-white'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-300'
+                    }`}
+                  >
+                    <div className="font-bold">Blitz Shrink (30s / stage)</div>
+                    <div className="mt-0.5 text-slate-400">
+                      Starts shrinking after 30s — ideal for quick tests
+                    </div>
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -217,7 +234,7 @@ function CreateRoomInner() {
                         : 'border-slate-800 bg-slate-900/70 text-slate-300'
                     }`}
                   >
-                    <div className="font-bold">Quick Outdoor Skirmish (90s / stage)</div>
+                    <div className="font-bold">Quick Outdoor (90s / stage)</div>
                     <div className="mt-0.5 text-slate-400">
                       Fast 5-minute outdoor round with friends
                     </div>
@@ -231,9 +248,9 @@ function CreateRoomInner() {
                         : 'border-slate-800 bg-slate-900/70 text-slate-300'
                     }`}
                   >
-                    <div className="font-bold">Standard Battle Royale (8 min / stage)</div>
+                    <div className="font-bold">Standard Royale (8 min / stage)</div>
                     <div className="mt-0.5 text-slate-400">
-                      Classic 24-minute multi-stage royale
+                      Classic 24-minute multi-stage battle
                     </div>
                   </button>
                 </div>

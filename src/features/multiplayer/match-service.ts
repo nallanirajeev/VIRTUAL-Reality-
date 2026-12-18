@@ -472,6 +472,13 @@ export async function processAuthoritativeZoneTick(
     .eq('is_alive', true);
 
   let remainingAlive = alivePlayers?.length ?? 0;
+  const zoneDamagedPlayers: Array<{
+    userId: string;
+    hp: number;
+    isAlive: boolean;
+    damageApplied: number;
+  }> = [];
+
   for (const player of alivePlayers ?? []) {
     // Complete expired reloads cleanly on server tick
     if (
@@ -512,6 +519,7 @@ export async function processAuthoritativeZoneTick(
     );
     if (!inside) {
       const nextHp = Math.max(0, Number(player.hp) - zoneDamage);
+      const damageApplied = Math.max(0, Number(player.hp) - nextHp);
       if (nextHp === 0) {
         await admin
           .from('match_players')
@@ -526,6 +534,12 @@ export async function processAuthoritativeZoneTick(
       } else {
         await admin.from('match_players').update({ hp: nextHp }).eq('id', player.id);
       }
+      zoneDamagedPlayers.push({
+        userId: String(player.user_id),
+        hp: nextHp,
+        isAlive: nextHp > 0,
+        damageApplied,
+      });
     }
   }
 
@@ -537,6 +551,8 @@ export async function processAuthoritativeZoneTick(
     skipped: false,
     serverTimeMs: nowMs,
     zoneState,
+    zoneDamaged: zoneDamagedPlayers.length > 0,
+    damagedPlayers: zoneDamagedPlayers,
     finalization,
   };
 }

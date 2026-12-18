@@ -19,8 +19,11 @@ export const SOLO_MODE_DEFINITION: GameModeDefinition = {
 export class SoloModeManager extends BaseGameModeManager {
   readonly definition = SOLO_MODE_DEFINITION;
 
-  override buildSettings(): CustomModeSettings {
+  override buildSettings(
+    overrides?: Partial<CustomModeSettings>
+  ): CustomModeSettings {
     return super.buildSettings({
+      ...overrides,
       maxPlayers: this.definition.defaultMaxPlayers,
       teamSize: 1,
       friendlyFire: false,

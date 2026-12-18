@@ -19,8 +19,11 @@ export const DUO_MODE_DEFINITION: GameModeDefinition = {
 export class DuoModeManager extends BaseGameModeManager {
   readonly definition = DUO_MODE_DEFINITION;
 
-  override buildSettings(): CustomModeSettings {
+  override buildSettings(
+    overrides?: Partial<CustomModeSettings>
+  ): CustomModeSettings {
     return super.buildSettings({
+      ...overrides,
       maxPlayers: this.definition.defaultMaxPlayers,
       teamSize: 2,
       friendlyFire: false,

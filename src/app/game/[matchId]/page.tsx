@@ -15,6 +15,7 @@ import { ActionButton, GlassCard } from '@/components/ui/primitives';
 import { DEFAULT_WEAPON, SAFETY_RULES_CHECKLIST } from '@/constants/game';
 import {
   geoToLocalMeters,
+  matchDetectedPersonsToOpponents,
   resolveRealWorldTargetLock,
   type DetectedPersonBox,
 } from '@/features/ar-engine/geo';
@@ -87,6 +88,10 @@ export default function GameMatchPage({
   const [visionStatus, setVisionStatus] = useState<
     'loading' | 'ready' | 'unavailable'
   >('loading');
+  const [requirePhoneInHand, setRequirePhoneInHand] = useState(false);
+  const [activeShotTargetName, setActiveShotTargetName] = useState<string | null>(
+    null
+  );
 
   const [ambientColor, setAmbientColor] = useState('#e2e8f0');
   const [ambientIntensity, setAmbientIntensity] = useState(0.95);
@@ -106,6 +111,14 @@ export default function GameMatchPage({
   const shotSeqRef = useRef(Date.now() * 100);
   const hasAbsoluteCompassRef = useRef(false);
   const seededSpawnRef = useRef(false);
+  const livePoseRef = useRef({
+    localArenaPos: { x: 0, y: 0, z: 0 } as Vector3Tuple,
+    headingDeg: 0,
+    lookPitch: 0,
+    myLat: null as number | null,
+    myLng: null as number | null,
+    gpsAccuracyM: null as number | null,
+  });
   const channelRef = useRef<ReturnType<
     ReturnType<typeof getSupabaseBrowserClient>['channel']
   > | null>(null);
@@ -286,11 +299,22 @@ export default function GameMatchPage({
       () => {
         // Fallback keeps spawn coordinates if GPS signal temporarily drops
       },
-      { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
   }, [readyToPlay, snapshot?.arenaCenterLat, snapshot?.arenaCenterLng]);
+
+  useEffect(() => {
+    livePoseRef.current = {
+      localArenaPos,
+      headingDeg,
+      lookPitch,
+      myLat,
+      myLng,
+      gpsAccuracyM,
+    };
+  }, [localArenaPos, headingDeg, lookPitch, myLat, myLng, gpsAccuracyM]);
 
   // Compass heading listener: prefer absolute North sensors and ignore relative overwrite
   useEffect(() => {
@@ -329,89 +353,155 @@ export default function GameMatchPage({
     };
   }, [readyToPlay]);
 
-  // 1-second timer + server authoritative safe zone tick
+  const snapshotId = snapshot?.id ?? null;
+  const snapshotStatus = snapshot?.status ?? null;
+
+  // 1-second authoritative zone clock + server safe-zone damage tick + 4s state fallback sync
   useEffect(() => {
-    if (!snapshot || snapshot.status === 'completed') return;
+    if (!snapshotId || snapshotStatus === 'completed') return;
+
+    let tickCount = 0;
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
-      if (snapshot.status === 'active' && readyToPlay && !paused) {
+      tickCount += 1;
+
+      if (snapshotStatus === 'active' && readyToPlay) {
         fetch(`/api/matches/${matchId}/tick`, { method: 'POST' })
           .then(async (r) => {
-            if (r.ok) {
-              const d = await r.json();
-              if (d.finalization?.finished) {
-                fetchSnapshot();
+            if (!r.ok) return;
+            const d = (await r.json()) as {
+              serverTimeMs?: number;
+              zoneDamaged?: boolean;
+              damagedPlayers?: Array<{
+                userId: string;
+                hp: number;
+                isAlive: boolean;
+                damageApplied: number;
+              }>;
+              finalization?: { finished?: boolean };
+            };
+            if (typeof d.serverTimeMs === 'number') {
+              setServerClockOffsetMs(d.serverTimeMs - Date.now());
+            }
+            if (d.zoneDamaged && Array.isArray(d.damagedPlayers)) {
+              const myDmg = d.damagedPlayers.find(
+                (p) => p.userId === currentUserId
+              );
+              if (myDmg && myDmg.damageApplied > 0) {
+                setDamageFlash(true);
+                window.setTimeout(() => setDamageFlash(false), 320);
+                setCombatNotice(
+                  myDmg.isAlive
+                    ? `OUTSIDE SAFE ZONE (-${myDmg.damageApplied} HP)`
+                    : 'ELIMINATED BY SAFE ZONE!'
+                );
+                window.setTimeout(() => setCombatNotice(null), 1600);
               }
+              setSnapshot((prev) => {
+                if (!prev) return prev;
+                return {
+                  ...prev,
+                  players: prev.players.map((p) => {
+                    const hit = d.damagedPlayers?.find(
+                      (dp) => dp.userId === p.userId
+                    );
+                    return hit ? { ...p, hp: hit.hp, isAlive: hit.isAlive } : p;
+                  }),
+                };
+              });
+            }
+            if (d.zoneDamaged || d.finalization?.finished) {
+              fetchSnapshot();
             }
           })
           .catch(() => {});
       }
+
+      if (tickCount % 4 === 0 && readyToPlay) {
+        fetchSnapshot();
+      }
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [snapshot, readyToPlay, paused, matchId, fetchSnapshot]);
+  }, [
+    snapshotId,
+    snapshotStatus,
+    readyToPlay,
+    matchId,
+    currentUserId,
+    fetchSnapshot,
+  ]);
 
-  // Broadcast live GPS + Compass heading at 10Hz + persist to server at ~1.5Hz
+  // Broadcast live GPS + Compass heading at 10Hz + persist to server every 700ms without interval churn
   useEffect(() => {
-    if (!readyToPlay || !currentUserId || !snapshot || snapshot.status === 'completed') {
+    if (
+      !readyToPlay ||
+      !currentUserId ||
+      !snapshotId ||
+      snapshotStatus === 'completed'
+    ) {
       return;
     }
 
-    const yawRad = -(headingDeg * Math.PI) / 180;
     const broadcastTimer = window.setInterval(() => {
+      const p = livePoseRef.current;
+      const yawRad = -(p.headingDeg * Math.PI) / 180;
       channelRef.current?.send({
         type: 'broadcast',
         event: 'pose',
         payload: {
           userId: currentUserId,
-          x: localArenaPos.x,
+          x: p.localArenaPos.x,
           y: 0,
-          z: localArenaPos.z,
+          z: p.localArenaPos.z,
           yaw: yawRad,
-          pitch: lookPitch,
-          lat: myLat,
-          lng: myLng,
-          headingDeg,
-          gpsAccuracyM,
+          pitch: p.lookPitch,
+          lat: p.myLat,
+          lng: p.myLng,
+          headingDeg: p.headingDeg,
+          gpsAccuracyM: p.gpsAccuracyM,
           ts: Date.now(),
         } satisfies RealtimePoseBroadcast,
       });
     }, 100);
 
     const serverSyncTimer = window.setInterval(() => {
+      const p = livePoseRef.current;
+      const yawRad = -(p.headingDeg * Math.PI) / 180;
       fetch(`/api/matches/${matchId}/pose`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          x: localArenaPos.x,
+          x: p.localArenaPos.x,
           y: 0,
-          z: localArenaPos.z,
+          z: p.localArenaPos.z,
           yaw: yawRad,
-          lat: myLat ?? undefined,
-          lng: myLng ?? undefined,
-          headingDeg,
-          gpsAccuracyM: gpsAccuracyM ?? undefined,
+          lat: p.myLat ?? undefined,
+          lng: p.myLng ?? undefined,
+          headingDeg: p.headingDeg,
+          gpsAccuracyM: p.gpsAccuracyM ?? undefined,
           calibrated: true,
         }),
-      }).catch(() => {});
+      })
+        .then(async (r) => {
+          if (!r.ok) return;
+          const d = (await r.json()) as { status?: string };
+          if (d.status === 'active' && snapshotStatus !== 'active') {
+            setSnapshot((prev) =>
+              prev && prev.status !== 'active'
+                ? { ...prev, status: 'active' }
+                : prev
+            );
+          }
+        })
+        .catch(() => {});
     }, 700);
 
     return () => {
       window.clearInterval(broadcastTimer);
       window.clearInterval(serverSyncTimer);
     };
-  }, [
-    readyToPlay,
-    currentUserId,
-    snapshot,
-    localArenaPos,
-    headingDeg,
-    lookPitch,
-    myLat,
-    myLng,
-    gpsAccuracyM,
-    matchId,
-  ]);
+  }, [readyToPlay, currentUserId, snapshotId, snapshotStatus, matchId]);
 
   const handleCameraStatus = useCallback(
     (status: 'active' | 'denied' | 'unsupported', reason?: string) => {
@@ -456,6 +546,34 @@ export default function GameMatchPage({
 
   const me = snapshot?.players.find((p) => p.userId === currentUserId) ?? null;
 
+  const matchedPersons = useMemo(() => {
+    if (!snapshot || !me || !me.isAlive) return [];
+    return matchDetectedPersonsToOpponents({
+      myUserId: me.userId,
+      myTeamNumber: me.teamNumber,
+      isTeamMode: snapshot.settings.teamSize > 1,
+      friendlyFire: snapshot.settings.friendlyFire,
+      myLat,
+      myLng,
+      myLocalPos: { x: localArenaPos.x, z: localArenaPos.z },
+      myHeadingDeg: headingDeg,
+      players: snapshot.players,
+      detectedPersons,
+      requirePhoneInHand,
+      maxRangeMeters: DEFAULT_WEAPON.maxRangeMeters,
+    });
+  }, [
+    snapshot,
+    me,
+    myLat,
+    myLng,
+    localArenaPos.x,
+    localArenaPos.z,
+    headingDeg,
+    detectedPersons,
+    requirePhoneInHand,
+  ]);
+
   const targetLock = useMemo(() => {
     if (!snapshot || !me || !me.isAlive) return null;
     return resolveRealWorldTargetLock({
@@ -470,6 +588,7 @@ export default function GameMatchPage({
       players: snapshot.players,
       detectedPersons,
       visionReady: visionStatus === 'ready',
+      requirePhoneInHand,
       maxRangeMeters: DEFAULT_WEAPON.maxRangeMeters,
     });
   }, [
@@ -482,6 +601,7 @@ export default function GameMatchPage({
     headingDeg,
     detectedPersons,
     visionStatus,
+    requirePhoneInHand,
   ]);
 
   async function handleFire() {
@@ -534,8 +654,11 @@ export default function GameMatchPage({
       toCameraProjectile(optimisticFx, screenX, screenY, visualDist),
     ]);
 
-    if (!targetLock) {
-      setCombatNotice('NO LOCK — Point camera at opponent');
+    if (targetLock) {
+      setActiveShotTargetName(targetLock.player.displayName);
+      window.setTimeout(() => setActiveShotTargetName(null), 650);
+    } else {
+      setCombatNotice('NO LOCK — Point camera at opponent holding phone');
       window.setTimeout(() => setCombatNotice(null), 1200);
     }
 
@@ -841,9 +964,11 @@ export default function GameMatchPage({
             headingDeg={headingDeg}
             localArenaPos={localArenaPos}
             remainingMatchSeconds={remainingMatchSeconds}
-            detectedPersons={detectedPersons}
+            matchedPersons={matchedPersons}
             targetLock={targetLock}
+            activeShotTargetName={activeShotTargetName}
             visionStatus={visionStatus}
+            requirePhoneInHand={requirePhoneInHand}
             reloadingLocal={reloadingLocal}
             insideSafeZone={insideSafeZone}
             damageFlash={damageFlash}
@@ -862,6 +987,7 @@ export default function GameMatchPage({
               setCombatNotice('Compass reset to 0° North');
               window.setTimeout(() => setCombatNotice(null), 1200);
             }}
+            onTogglePhoneLock={() => setRequirePhoneInHand((prev) => !prev)}
             onFire={handleFire}
             onReload={handleReload}
             onToggleMute={() => setSoundMuted((m) => !m)}

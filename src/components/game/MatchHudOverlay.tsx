@@ -13,6 +13,7 @@ import {
   RotateCw,
   ScanFace,
   Shield,
+  Smartphone,
   Users,
   Volume2,
   VolumeX,
@@ -22,7 +23,7 @@ import {
 import { DEFAULT_WEAPON } from '@/constants/game';
 import {
   normalizeAngleDelta,
-  type DetectedPersonBox,
+  type MatchedCameraPerson,
   type ResolvedTargetLock,
 } from '@/features/ar-engine/geo';
 import type {
@@ -50,9 +51,11 @@ interface MatchHudOverlayProps {
   headingDeg: number;
   localArenaPos: Vector3Tuple;
   remainingMatchSeconds: number;
-  detectedPersons: DetectedPersonBox[];
+  matchedPersons: MatchedCameraPerson[];
   targetLock: ResolvedTargetLock | null;
+  activeShotTargetName: string | null;
   visionStatus: 'loading' | 'ready' | 'unavailable';
+  requirePhoneInHand: boolean;
   reloadingLocal: boolean;
   insideSafeZone: boolean;
   damageFlash: boolean;
@@ -62,6 +65,7 @@ interface MatchHudOverlayProps {
   combatNotice: string | null;
   onLookDrag: (deltaDeg: number, deltaPitch: number) => void;
   onCalibrateAim: () => void;
+  onTogglePhoneLock: () => void;
   onFire: () => void;
   onReload: () => void;
   onToggleMute: () => void;
@@ -95,9 +99,11 @@ export function MatchHudOverlay({
   headingDeg,
   localArenaPos,
   remainingMatchSeconds,
-  detectedPersons,
+  matchedPersons,
   targetLock,
+  activeShotTargetName,
   visionStatus,
+  requirePhoneInHand,
   reloadingLocal,
   insideSafeZone,
   damageFlash,
@@ -107,6 +113,7 @@ export function MatchHudOverlay({
   combatNotice,
   onLookDrag,
   onCalibrateAim,
+  onTogglePhoneLock,
   onFire,
   onReload,
   onToggleMute,
@@ -165,26 +172,90 @@ export function MatchHudOverlay({
         }}
       />
 
-      {/* REAL-WORLD CAMERA PERSON DETECTION BRACKETS */}
-      {detectedPersons.map((box) => {
-        const isLockedBox = targetLock?.visionBox?.id === box.id;
-        if (isLockedBox) return null;
+      {/* THIN RED PERSON OUTLINES + SIDE-BY-SIDE OPPONENT NAMES ON CAMERA */}
+      {matchedPersons.map((entry) => {
+        const { box, opponent, distanceMeters, hasPhoneInHand, isCrosshairLocked } =
+          entry;
+        const labelTopPct = Math.max(4, Math.min(82, box.yNorm * 100 - 1.5));
+
+        if (!opponent) {
+          return (
+            <div
+              key={box.id}
+              style={{
+                left: `${box.xNorm * 100}%`,
+                top: `${box.yNorm * 100}%`,
+                width: `${box.widthNorm * 100}%`,
+                height: `${box.heightNorm * 100}%`,
+              }}
+              className="pointer-events-none fixed rounded-md border border-dashed border-slate-400/45 transition-all duration-75"
+            >
+              <div className="absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-slate-950/75 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400">
+                {hasPhoneInHand ? 'NO TARGET' : 'NO PHONE • SKIP'}
+              </div>
+            </div>
+          );
+        }
+
+        const opponentHpPct = Math.max(
+          0,
+          Math.min(100, (opponent.hp / Math.max(1, opponent.maxHp)) * 100)
+        );
+
         return (
-          <div
-            key={box.id}
-            style={{
-              left: `${box.xNorm * 100}%`,
-              top: `${box.yNorm * 100}%`,
-              width: `${box.widthNorm * 100}%`,
-              height: `${box.heightNorm * 100}%`,
-            }}
-            className="pointer-events-none fixed rounded-lg border border-cyan-300/45 transition-all duration-75"
-          />
+          <div key={box.id} className="pointer-events-none fixed inset-0">
+            {/* Very thin 1px red outline around opponent so aiming stays sharp and unobstructed */}
+            <div
+              style={{
+                left: `${box.xNorm * 100}%`,
+                top: `${box.yNorm * 100}%`,
+                width: `${box.widthNorm * 100}%`,
+                height: `${box.heightNorm * 100}%`,
+              }}
+              className={`fixed rounded-sm border transition-all duration-75 ${
+                isCrosshairLocked
+                  ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.55)]'
+                  : 'border-rose-500/80'
+              }`}
+            />
+
+            {/* Floating Opponent Name + HP + Phone Indicator directly over person */}
+            <div
+              style={{
+                left: `${box.centerXNorm * 100}%`,
+                top: `${labelTopPct}%`,
+              }}
+              className={`fixed -translate-x-1/2 -translate-y-full rounded-lg border px-2 py-0.5 text-center shadow-lg transition-all duration-75 ${
+                isCrosshairLocked
+                  ? 'border-rose-500 bg-slate-950/95'
+                  : 'border-rose-500/60 bg-slate-950/85'
+              }`}
+            >
+              <div className="flex items-center justify-center gap-1 whitespace-nowrap text-[10px] font-extrabold text-white">
+                {isCrosshairLocked ? (
+                  <span className="text-rose-400">LOCKED</span>
+                ) : null}
+                <span>{opponent.displayName}</span>
+                {distanceMeters !== null ? (
+                  <span className="text-cyan-300">{distanceMeters}m</span>
+                ) : null}
+                {hasPhoneInHand ? (
+                  <Smartphone className="h-2.5 w-2.5 text-emerald-400" />
+                ) : null}
+              </div>
+              <div className="mt-0.5 h-1 w-24 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-rose-500 transition-all"
+                  style={{ width: `${opponentHpPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
         );
       })}
 
-      {/* FLOATING AR TARGET LOCK + PLAYER NAME & HP OVER REAL PERSON */}
-      {targetLock ? (
+      {/* COMPASS FALLBACK LOCK (ONLY WHEN VISION AI IS UNAVAILABLE) */}
+      {targetLock && !targetLock.visionBox ? (
         <div
           style={{
             left: `${targetLock.screenXNorm * 100}%`,
@@ -192,32 +263,14 @@ export function MatchHudOverlay({
           }}
           className="pointer-events-none fixed -translate-x-1/2 -translate-y-1/2"
         >
-          {/* Floating Name + HP Bar above person */}
-          <div className="mb-2 -translate-y-12 rounded-xl border border-rose-500/70 bg-slate-950/90 px-2.5 py-1 text-center shadow-lg">
-            <div className="flex items-center justify-center gap-1.5 text-[11px] font-extrabold text-white">
-              <span className="text-rose-400">LOCKED</span>
+          <div className="mb-2 -translate-y-10 rounded-xl border border-rose-500/70 bg-slate-950/90 px-2.5 py-1 text-center shadow-lg">
+            <div className="flex items-center justify-center gap-1.5 whitespace-nowrap text-[11px] font-extrabold text-white">
+              <span className="text-rose-400">COMPASS</span>
               <span>{targetLock.player.displayName}</span>
               <span className="text-cyan-300">{targetLock.distanceMeters}m</span>
             </div>
-            <div className="mt-1 h-1.5 w-28 overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="h-full bg-rose-500 transition-all"
-                style={{
-                  width: `${Math.max(
-                    0,
-                    Math.min(
-                      100,
-                      (targetLock.player.hp / Math.max(1, targetLock.player.maxHp)) *
-                        100
-                    )
-                  )}%`,
-                }}
-              />
-            </div>
           </div>
-
-          {/* Chest Target Lock Diamond */}
-          <div className="mx-auto h-10 w-10 rotate-45 rounded-sm border-2 border-rose-500 shadow-[0_0_20px_rgba(244,63,94,0.85)]" />
+          <div className="mx-auto h-9 w-9 rotate-45 rounded-sm border border-rose-500" />
         </div>
       ) : null}
 
@@ -318,12 +371,33 @@ export function MatchHudOverlay({
               <div className="text-[9px] uppercase text-slate-400">
                 Zone {zoneState.currentStage}/{zoneState.totalStages}
               </div>
-              <div className="font-mono font-bold text-amber-300">
+              <div
+                className={`font-mono font-bold ${
+                  zoneState.phase === 'shrinking'
+                    ? 'animate-pulse text-rose-400'
+                    : 'text-amber-300'
+                }`}
+              >
                 {zoneState.phase === 'final'
                   ? 'FINAL'
+                  : zoneState.phase === 'shrinking'
+                  ? `SHRINK ${formatTime(zoneState.secondsUntilNextTransition)}`
                   : formatTime(zoneState.secondsUntilNextTransition)}
               </div>
             </div>
+          </div>
+
+          <div className="glass-panel rounded-full px-3 py-0.5 text-[10px] font-bold text-slate-200">
+            Safe Radius:{' '}
+            <span className="text-cyan-300">
+              {zoneState.currentRadiusMeters.toFixed(1)}m
+            </span>
+            {zoneState.phase !== 'final' ? (
+              <span className="text-slate-400">
+                {' '}
+                → {zoneState.nextRadiusMeters}m
+              </span>
+            ) : null}
           </div>
 
           {combatNotice ? (
@@ -393,6 +467,19 @@ export function MatchHudOverlay({
             </span>
             <button
               type="button"
+              onClick={onTogglePhoneLock}
+              className={`mt-0.5 flex items-center gap-1 rounded px-2 py-0.5 text-[9px] font-bold transition ${
+                requirePhoneInHand
+                  ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/50'
+                  : 'bg-slate-800 text-cyan-300 hover:bg-slate-700'
+              }`}
+              title="Toggle strict phone-in-hand filter for bystanders"
+            >
+              <Smartphone className="h-2.5 w-2.5" />
+              {requirePhoneInHand ? 'Phone Lock: STRICT' : 'Phone Lock: SMART'}
+            </button>
+            <button
+              type="button"
               onClick={onCalibrateAim}
               className="mt-0.5 rounded bg-slate-800 px-2 py-0.5 text-[9px] font-bold text-cyan-300 hover:bg-slate-700"
             >
@@ -402,7 +489,7 @@ export function MatchHudOverlay({
         </div>
       </div>
 
-      {/* CENTER TARGETING RETICLE + HIT MARKER X */}
+      {/* CENTER TARGETING RETICLE + ACTIVE TARGET NAME + HIT MARKER X */}
       <div className="pointer-events-none fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
         <div
           className={`relative flex h-14 w-14 items-center justify-center rounded-full border-2 transition-all ${
@@ -420,6 +507,15 @@ export function MatchHudOverlay({
             <X className="absolute h-10 w-10 text-rose-400 drop-shadow-[0_0_10px_rgba(244,63,94,0.95)]" />
           ) : null}
         </div>
+        {activeShotTargetName ? (
+          <div className="mt-2 whitespace-nowrap rounded-full border border-rose-400 bg-rose-600/90 px-2.5 py-0.5 text-center text-[10px] font-black tracking-wide text-white shadow-lg">
+            FIRING: {activeShotTargetName}
+          </div>
+        ) : targetLock ? (
+          <div className="mt-2 whitespace-nowrap rounded-full border border-rose-500/70 bg-slate-950/90 px-2.5 py-0.5 text-center text-[10px] font-bold text-rose-300 shadow">
+            TARGET: {targetLock.player.displayName} ({targetLock.distanceMeters}m)
+          </div>
+        ) : null}
       </div>
 
       {/* BOTTOM TACTICAL BAR (HP + WEAPON + FIRE) */}

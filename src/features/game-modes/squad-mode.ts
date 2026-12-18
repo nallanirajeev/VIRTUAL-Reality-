@@ -19,8 +19,11 @@ export const SQUAD_MODE_DEFINITION: GameModeDefinition = {
 export class SquadModeManager extends BaseGameModeManager {
   readonly definition = SQUAD_MODE_DEFINITION;
 
-  override buildSettings(): CustomModeSettings {
+  override buildSettings(
+    overrides?: Partial<CustomModeSettings>
+  ): CustomModeSettings {
     return super.buildSettings({
+      ...overrides,
       maxPlayers: this.definition.defaultMaxPlayers,
       teamSize: 4,
       friendlyFire: false,

@@ -255,6 +255,7 @@ vi.mock('@/lib/supabase/auth-guard', () => ({
 import { POST as revokeInvite } from '@/app/api/invitations/revoke/route';
 import { POST as validateInvite } from '@/app/api/invitations/validate/route';
 import { POST as fireShot } from '@/app/api/matches/[matchId]/fire/route';
+import { POST as syncPose } from '@/app/api/matches/[matchId]/pose/route';
 import { POST as tickMatch } from '@/app/api/matches/[matchId]/tick/route';
 import { POST as joinRoom } from '@/app/api/rooms/join/route';
 import { POST as rematchRoom } from '@/app/api/rooms/rematch/route';
@@ -561,5 +562,85 @@ describe('Rooms, QR Invites, Authorization & Combat API Integration', () => {
       .filter((p) => p.match_id === matchId)
       .map((p) => p.team_number);
     expect(mpTeams).toEqual([1, 2]);
+  });
+
+  it('tracks players walking outside safe zone radius and applies authoritative tick HP loss', async () => {
+    currentUserMock = { id: '11111111-1111-4111-8111-111111111111' };
+    const createRes = await createRoom(
+      new NextRequest('http://localhost/api/rooms', {
+        method: 'POST',
+        body: JSON.stringify({
+          gameMode: 'SOLO',
+          password: 'ZonePassword1',
+          arenaRadiusMeters: 50,
+          zoneShrinkIntervalSeconds: 30,
+        }),
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    expect(created.room.settings.zoneShrinkIntervalSeconds).toBe(30);
+    expect(created.room.arenaRadiusMeters).toBe(50);
+
+    currentUserMock = { id: '22222222-2222-4222-8222-222222222222' };
+    await joinRoom(
+      new NextRequest('http://localhost/api/rooms/join', {
+        method: 'POST',
+        body: JSON.stringify({
+          roomCode: created.room.roomCode,
+          password: 'ZonePassword1',
+        }),
+      })
+    );
+    mockState.db.room_members[1]!.is_ready = true;
+
+    currentUserMock = { id: '11111111-1111-4111-8111-111111111111' };
+    const startRes = await startMatch(
+      new NextRequest('http://localhost/api/rooms/start', {
+        method: 'POST',
+        body: JSON.stringify({ roomId: created.room.id }),
+      })
+    );
+    expect(startRes.status).toBe(201);
+    const { matchId } = await startRes.json();
+
+    // Friend 2 physically walks outside the 50m safe-zone radius (x = 75m)
+    currentUserMock = { id: '22222222-2222-4222-8222-222222222222' };
+    const poseRes = await syncPose(
+      new NextRequest(`http://localhost/api/matches/${matchId}/pose`, {
+        method: 'POST',
+        body: JSON.stringify({
+          x: 75,
+          y: 0,
+          z: 0,
+          yaw: 0,
+          calibrated: true,
+        }),
+      }),
+      { params: Promise.resolve({ matchId }) }
+    );
+    expect(poseRes.status).toBe(200);
+    const poseJson = await poseRes.json();
+    // Server MUST preserve position outside 50m boundary rather than clamping back inside
+    expect(poseJson.clampedPosition.x).toBe(75);
+
+    const matchRow = mockState.db.matches.find((m) => m.id === matchId)!;
+    matchRow.last_zone_tick_at = new Date(Date.now() - 1600).toISOString();
+
+    const tickRes = await tickMatch(
+      new NextRequest(`http://localhost/api/matches/${matchId}/tick`, {
+        method: 'POST',
+      }),
+      { params: Promise.resolve({ matchId }) }
+    );
+    expect(tickRes.status).toBe(200);
+    const tickJson = await tickRes.json();
+    expect(tickJson.skipped).toBe(false);
+    expect(tickJson.zoneDamaged).toBe(true);
+    expect(tickJson.damagedPlayers).toHaveLength(1);
+    expect(tickJson.damagedPlayers[0].userId).toBe(
+      '22222222-2222-4222-8222-222222222222'
+    );
+    expect(tickJson.damagedPlayers[0].hp).toBeLessThan(100);
   });
 });

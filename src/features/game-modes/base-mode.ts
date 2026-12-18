@@ -57,6 +57,17 @@ export abstract class BaseGameModeManager implements IGameModeManager {
         overrides?.playAreaSizeMeters ?? def.defaultPlayAreaSizeMeters,
       requireCalibration: overrides?.requireCalibration ?? false,
       zoneDamagePerSecond: overrides?.zoneDamagePerSecond ?? 6,
+      ...(overrides?.arenaCenterLat !== undefined
+        ? { arenaCenterLat: overrides.arenaCenterLat }
+        : {}),
+      ...(overrides?.arenaCenterLng !== undefined
+        ? { arenaCenterLng: overrides.arenaCenterLng }
+        : {}),
+      arenaRadiusMeters:
+        overrides?.arenaRadiusMeters ??
+        (overrides?.playAreaSizeMeters
+          ? overrides.playAreaSizeMeters / 2
+          : def.defaultPlayAreaSizeMeters / 2),
     };
   }
 
@@ -158,7 +169,13 @@ export function buildZoneStagesForSettings(
     stages.push({
       stage: stageNumber,
       waitSeconds: settings.zoneShrinkIntervalSeconds,
-      shrinkDurationSeconds: i === 0 ? 0 : DEFAULT_SHRINK_DURATION_SECONDS,
+      shrinkDurationSeconds:
+        i === 0
+          ? 0
+          : Math.min(
+              DEFAULT_SHRINK_DURATION_SECONDS,
+              Math.max(20, settings.zoneShrinkIntervalSeconds)
+            ),
       targetRadiusMeters: targetRadius,
       damagePerSecond: settings.zoneDamagePerSecond + i * 3,
     });

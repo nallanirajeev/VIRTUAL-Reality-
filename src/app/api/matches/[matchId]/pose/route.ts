@@ -96,12 +96,14 @@ export async function POST(
       rawZ = local.z;
     }
 
-    // Clamp radially inside safe play area so GPS drift never pushes player into square corner outside circle
+    // Allow players to move beyond the safe-zone radius so walking outside triggers zone damage,
+    // while bounding extreme GPS glitches safely inside schema limits.
+    const maxTrackedRadius = Math.min(1150, Math.max(half * 2.5, half + 80));
     const distFromOrigin = Math.hypot(rawX, rawZ);
-    let clampedX = rawX;
-    let clampedZ = rawZ;
-    if (distFromOrigin > half) {
-      const scale = (half - 0.5) / distFromOrigin;
+    let clampedX = Number(rawX.toFixed(3));
+    let clampedZ = Number(rawZ.toFixed(3));
+    if (distFromOrigin > maxTrackedRadius) {
+      const scale = maxTrackedRadius / distFromOrigin;
       clampedX = Number((rawX * scale).toFixed(3));
       clampedZ = Number((rawZ * scale).toFixed(3));
     }

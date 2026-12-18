@@ -110,6 +110,18 @@ export interface DetectedPersonBox {
   chestYNorm: number;
   headYNorm: number;
   score: number;
+  /** True when a smartphone was also detected held within this person's envelope */
+  hasPhoneInHand?: boolean;
+}
+
+export interface MatchedCameraPerson {
+  box: DetectedPersonBox;
+  opponent: MatchPlayerState | null;
+  distanceMeters: number | null;
+  bearingDeg: number | null;
+  angleDeltaDeg: number | null;
+  hasPhoneInHand: boolean;
+  isCrosshairLocked: boolean;
 }
 
 export interface ResolvedTargetLock {
@@ -123,12 +135,14 @@ export interface ResolvedTargetLock {
   screenYNorm: number;
 }
 
-/**
- * Correlates live on-device camera person detection boxes with joined real-world
- * players' GPS + compass bearings so shooting at a real friend in your camera
- * locks onto their exact in-game operative.
- */
-export function resolveRealWorldTargetLock(params: {
+interface OpponentCandidate {
+  player: MatchPlayerState;
+  distanceMeters: number;
+  bearingDeg: number;
+  angleDeltaDeg: number;
+}
+
+function buildOpponentCandidates(params: {
   myUserId: string;
   myTeamNumber: number;
   isTeamMode: boolean;
@@ -138,26 +152,8 @@ export function resolveRealWorldTargetLock(params: {
   myLocalPos: { x: number; z: number };
   myHeadingDeg: number;
   players: ReadonlyArray<MatchPlayerState>;
-  detectedPersons: ReadonlyArray<DetectedPersonBox>;
-  visionReady?: boolean;
   maxRangeMeters: number;
-  cameraHfovDeg?: number;
-}): ResolvedTargetLock | null {
-  const hfov = params.cameraHfovDeg ?? 64;
-
-  // Require crosshair center (0.5, 0.5) to actually intersect/near a real detected person
-  const centerPerson = [...params.detectedPersons]
-    .filter((b) => {
-      const horizInside = b.xNorm - 0.04 <= 0.5 && b.xNorm + b.widthNorm + 0.04 >= 0.5;
-      const vertInside = b.yNorm - 0.04 <= 0.5 && b.yNorm + b.heightNorm + 0.04 >= 0.5;
-      return horizInside && vertInside;
-    })
-    .sort(
-      (a, b) =>
-        Math.hypot(a.centerXNorm - 0.5, a.chestYNorm - 0.5) -
-        Math.hypot(b.centerXNorm - 0.5, b.chestYNorm - 0.5)
-    )[0] ?? null;
-
+}): OpponentCandidate[] {
   const aliveOpponents = params.players.filter((p) => {
     if (p.userId === params.myUserId || !p.isAlive) return false;
     if (params.isTeamMode && !params.friendlyFire && p.teamNumber === params.myTeamNumber) {
@@ -166,9 +162,7 @@ export function resolveRealWorldTargetLock(params: {
     return true;
   });
 
-  if (aliveOpponents.length === 0) return null;
-
-  const candidates = aliveOpponents
+  return aliveOpponents
     .map((opponent) => {
       let distanceMeters: number;
       let bearingDeg: number;
@@ -207,40 +201,200 @@ export function resolveRealWorldTargetLock(params: {
       };
     })
     .filter((c) => c.distanceMeters <= params.maxRangeMeters);
+}
 
-  if (candidates.length === 0) return null;
+function boxIntersectsCrosshair(box: DetectedPersonBox): boolean {
+  const horizInside =
+    box.xNorm - 0.04 <= 0.5 && box.xNorm + box.widthNorm + 0.04 >= 0.5;
+  const vertInside =
+    box.yNorm - 0.04 <= 0.5 && box.yNorm + box.heightNorm + 0.04 >= 0.5;
+  return horizInside && vertInside;
+}
 
-  // 1) Vision Person Box detected directly in crosshair -> lock onto matching real opponent
-  if (centerPerson) {
-    const personOffsetDeg = (centerPerson.centerXNorm - 0.5) * hfov;
-    const bearingMatched = [...candidates].sort(
-      (a, b) =>
-        Math.abs(a.angleDeltaDeg - personOffsetDeg) -
-        Math.abs(b.angleDeltaDeg - personOffsetDeg)
-    )[0];
+/**
+ * Matches all visible camera person boxes 1-to-1 against alive opponents using
+ * exact angular bearing, distance, and smartphone-in-hand detection so two friends
+ * standing side-by-side resolve to distinct names and bystanders without phones are skipped.
+ */
+export function matchDetectedPersonsToOpponents(params: {
+  myUserId: string;
+  myTeamNumber: number;
+  isTeamMode: boolean;
+  friendlyFire: boolean;
+  myLat: number | null;
+  myLng: number | null;
+  myLocalPos: { x: number; z: number };
+  myHeadingDeg: number;
+  players: ReadonlyArray<MatchPlayerState>;
+  detectedPersons: ReadonlyArray<DetectedPersonBox>;
+  maxRangeMeters: number;
+  cameraHfovDeg?: number;
+  requirePhoneInHand?: boolean;
+}): MatchedCameraPerson[] {
+  const hfov = params.cameraHfovDeg ?? 64;
+  const boxes = [...params.detectedPersons].slice(0, 6);
+  if (boxes.length === 0) return [];
 
-    if (bearingMatched) {
-      const angularErr = Math.abs(bearingMatched.angleDeltaDeg - personOffsetDeg);
-      if (angularErr <= 70 || bearingMatched.distanceMeters <= 25 || candidates.length === 1) {
-        return {
-          ...bearingMatched,
-          visionBox: centerPerson,
-          lockSource:
-            angularErr <= 45 ? 'vision-and-compass' : 'vision-proximity',
-          screenXNorm: centerPerson.centerXNorm,
-          screenYNorm: centerPerson.chestYNorm,
-        };
+  const allCandidates = buildOpponentCandidates(params);
+  // Keep opponents in forward hemisphere so someone strictly behind never matches front view
+  const inViewPool = allCandidates
+    .filter((c) => Math.abs(c.angleDeltaDeg) <= Math.max(78, hfov * 1.15))
+    .sort((a, b) => Math.abs(a.angleDeltaDeg) - Math.abs(b.angleDeltaDeg))
+    .slice(0, 8);
+
+  const phoneBoxes = boxes.filter((b) => b.hasPhoneInHand === true);
+  let eligibleBoxIndices: number[];
+  if (params.requirePhoneInHand) {
+    eligibleBoxIndices = boxes
+      .map((b, idx) => (b.hasPhoneInHand ? idx : -1))
+      .filter((idx) => idx >= 0);
+  } else if (phoneBoxes.length > 0 && phoneBoxes.length >= inViewPool.length) {
+    // When enough phone-holding people are visible for every opponent in view, exclude bystanders without phones
+    eligibleBoxIndices = boxes
+      .map((b, idx) => (b.hasPhoneInHand ? idx : -1))
+      .filter((idx) => idx >= 0);
+  } else {
+    eligibleBoxIndices = boxes.map((_, idx) => idx);
+  }
+
+  // Optimal 1-to-1 assignment minimizing total bearing discrepancy + strong phone priority
+  const matchCount = Math.min(eligibleBoxIndices.length, inViewPool.length);
+  const assignedCandidateByBox = new Map<number, OpponentCandidate>();
+
+  if (matchCount > 0) {
+    let bestCost = Number.POSITIVE_INFINITY;
+    let bestPairs: Array<[number, number]> = [];
+    const usedCandidates = new Set<number>();
+
+    const costForPair = (box: DetectedPersonBox, cand: OpponentCandidate) => {
+      const boxOffsetDeg = (box.centerXNorm - 0.5) * hfov;
+      const angularErr = Math.abs(cand.angleDeltaDeg - boxOffsetDeg);
+      const phoneAdjustment = box.hasPhoneInHand ? -22 : 22;
+      return angularErr + phoneAdjustment + cand.distanceMeters * 0.05;
+    };
+
+    const search = (
+      posInEligible: number,
+      chosen: Array<[number, number]>,
+      runningCost: number
+    ) => {
+      if (chosen.length === matchCount) {
+        if (runningCost < bestCost) {
+          bestCost = runningCost;
+          bestPairs = [...chosen];
+        }
+        return;
       }
+      if (posInEligible >= eligibleBoxIndices.length) return;
+
+      const remainingNeeded = matchCount - chosen.length;
+      const remainingEligible = eligibleBoxIndices.length - posInEligible;
+
+      // Branch 1: pair eligibleBoxIndices[posInEligible] with an unused candidate
+      const boxIdx = eligibleBoxIndices[posInEligible]!;
+      const box = boxes[boxIdx]!;
+      for (let cIdx = 0; cIdx < inViewPool.length; cIdx++) {
+        if (usedCandidates.has(cIdx)) continue;
+        const cand = inViewPool[cIdx]!;
+        const c = costForPair(box, cand);
+        if (runningCost + c >= bestCost) continue;
+        usedCandidates.add(cIdx);
+        chosen.push([boxIdx, cIdx]);
+        search(posInEligible + 1, chosen, runningCost + c);
+        chosen.pop();
+        usedCandidates.delete(cIdx);
+      }
+
+      // Branch 2: skip this box if more eligible boxes remain than slots needed
+      if (remainingEligible > remainingNeeded) {
+        search(posInEligible + 1, chosen, runningCost);
+      }
+    };
+
+    search(0, [], 0);
+    for (const [bIdx, cIdx] of bestPairs) {
+      assignedCandidateByBox.set(bIdx, inViewPool[cIdx]!);
     }
   }
 
-  // When Vision AI is active and sees NO person in the camera crosshair, NEVER turn FIRE red
-  // over an empty wall due to GPS drift.
-  if (params.visionReady) {
+  // Pick single crosshair-locked box among matched boxes intersecting reticle
+  const crosshairMatchedBoxIdx = boxes
+    .map((box, idx) => ({
+      idx,
+      box,
+      cand: assignedCandidateByBox.get(idx) ?? null,
+    }))
+    .filter((entry) => entry.cand !== null && boxIntersectsCrosshair(entry.box))
+    .sort(
+      (a, b) =>
+        Math.hypot(a.box.centerXNorm - 0.5, a.box.chestYNorm - 0.5) -
+        Math.hypot(b.box.centerXNorm - 0.5, b.box.chestYNorm - 0.5)
+    )[0]?.idx;
+
+  return boxes.map((box, idx) => {
+    const cand = assignedCandidateByBox.get(idx) ?? null;
+    return {
+      box,
+      opponent: cand?.player ?? null,
+      distanceMeters: cand?.distanceMeters ?? null,
+      bearingDeg: cand?.bearingDeg ?? null,
+      angleDeltaDeg: cand?.angleDeltaDeg ?? null,
+      hasPhoneInHand: Boolean(box.hasPhoneInHand),
+      isCrosshairLocked: idx === crosshairMatchedBoxIdx,
+    };
+  });
+}
+
+/**
+ * Correlates live on-device camera person detection boxes with joined real-world
+ * players' GPS + compass bearings so shooting at a real friend in your camera
+ * locks onto their exact in-game operative.
+ */
+export function resolveRealWorldTargetLock(params: {
+  myUserId: string;
+  myTeamNumber: number;
+  isTeamMode: boolean;
+  friendlyFire: boolean;
+  myLat: number | null;
+  myLng: number | null;
+  myLocalPos: { x: number; z: number };
+  myHeadingDeg: number;
+  players: ReadonlyArray<MatchPlayerState>;
+  detectedPersons: ReadonlyArray<DetectedPersonBox>;
+  visionReady?: boolean;
+  requirePhoneInHand?: boolean;
+  maxRangeMeters: number;
+  cameraHfovDeg?: number;
+}): ResolvedTargetLock | null {
+  const hfov = params.cameraHfovDeg ?? 64;
+  const matched = matchDetectedPersonsToOpponents(params);
+
+  const lockedEntry = matched.find((m) => m.isCrosshairLocked && m.opponent);
+  if (lockedEntry && lockedEntry.opponent) {
+    const boxOffsetDeg = (lockedEntry.box.centerXNorm - 0.5) * hfov;
+    const angularErr = Math.abs(
+      (lockedEntry.angleDeltaDeg ?? 0) - boxOffsetDeg
+    );
+    return {
+      player: lockedEntry.opponent,
+      distanceMeters: lockedEntry.distanceMeters ?? 0,
+      bearingDeg: lockedEntry.bearingDeg ?? 0,
+      angleDeltaDeg: lockedEntry.angleDeltaDeg ?? 0,
+      visionBox: lockedEntry.box,
+      lockSource: angularErr <= 45 ? 'vision-and-compass' : 'vision-proximity',
+      screenXNorm: lockedEntry.box.centerXNorm,
+      screenYNorm: lockedEntry.box.chestYNorm,
+    };
+  }
+
+  // When Vision AI is active or strict phone-in-hand is required, NEVER turn FIRE red
+  // over an empty wall or a bystander without a phone.
+  if (params.visionReady || params.requirePhoneInHand) {
     return null;
   }
 
-  // 2) Only if Vision AI failed/unavailable on device: tight ±14° compass bearing fallback
+  // Fallback only if Vision AI failed/unavailable on device: tight ±14° compass bearing
+  const candidates = buildOpponentCandidates(params);
   const compassMatched = candidates
     .filter((c) => Math.abs(c.angleDeltaDeg) <= 14)
     .sort((a, b) => Math.abs(a.angleDeltaDeg) - Math.abs(b.angleDeltaDeg))[0];

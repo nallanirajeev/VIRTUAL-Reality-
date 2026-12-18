@@ -4,6 +4,7 @@ import {
   geoToLocalMeters,
   haversineDistanceMeters,
   localMetersToGeo,
+  matchDetectedPersonsToOpponents,
   normalizeAngleDelta,
   resolveRealWorldTargetLock,
   type DetectedPersonBox,
@@ -169,5 +170,134 @@ describe('Real-World GPS Geometry, Finite Map Zones & Camera Person Target Lock'
       maxRangeMeters: 120,
     });
     expect(emptyFrameLock).toBeNull();
+  });
+
+  it('maps side-by-side friends 1-to-1 by bearing and restricts shooting to smartphone holders', () => {
+    const myLat = 37.7749;
+    const myLng = -122.4194;
+    // Left opponent ~15m Northwest (-15° when facing North 0°), Right opponent ~15m Northeast (+15°)
+    const leftGeo = localMetersToGeo(-4, -15, myLat, myLng);
+    const rightGeo = localMetersToGeo(4, -15, myLat, myLng);
+
+    const me = makePlayer({ userId: 'u-me', teamNumber: 1, lat: myLat, lng: myLng });
+    const leftEnemy = makePlayer({
+      userId: 'u-left',
+      displayName: 'Arjun',
+      teamNumber: 2,
+      lat: leftGeo.lat,
+      lng: leftGeo.lng,
+    });
+    const rightEnemy = makePlayer({
+      userId: 'u-right',
+      displayName: 'Kabir',
+      teamNumber: 3,
+      lat: rightGeo.lat,
+      lng: rightGeo.lng,
+    });
+
+    const leftBox: DetectedPersonBox = {
+      id: 'person-0',
+      xNorm: 0.16,
+      yNorm: 0.25,
+      widthNorm: 0.16,
+      heightNorm: 0.5,
+      centerXNorm: 0.24,
+      chestYNorm: 0.43,
+      headYNorm: 0.22,
+      score: 0.9,
+      hasPhoneInHand: true,
+    };
+    const rightBox: DetectedPersonBox = {
+      id: 'person-1',
+      xNorm: 0.66,
+      yNorm: 0.25,
+      widthNorm: 0.16,
+      heightNorm: 0.5,
+      centerXNorm: 0.74,
+      chestYNorm: 0.43,
+      headYNorm: 0.22,
+      score: 0.9,
+      hasPhoneInHand: true,
+    };
+
+    const paired = matchDetectedPersonsToOpponents({
+      myUserId: me.userId,
+      myTeamNumber: me.teamNumber,
+      isTeamMode: false,
+      friendlyFire: false,
+      myLat,
+      myLng,
+      myLocalPos: { x: 0, z: 0 },
+      myHeadingDeg: 0,
+      players: [me, leftEnemy, rightEnemy],
+      detectedPersons: [leftBox, rightBox],
+      maxRangeMeters: 120,
+    });
+
+    expect(paired).toHaveLength(2);
+    expect(paired[0]?.opponent?.displayName).toBe('Arjun');
+    expect(paired[1]?.opponent?.displayName).toBe('Kabir');
+
+    // Now simulate side-by-side: center person is an empty-handed bystander (hasPhoneInHand=false),
+    // while Arjun stands right next to them holding a phone (hasPhoneInHand=true).
+    const bystanderCenter: DetectedPersonBox = {
+      id: 'person-bystander',
+      xNorm: 0.42,
+      yNorm: 0.22,
+      widthNorm: 0.16,
+      heightNorm: 0.55,
+      centerXNorm: 0.5,
+      chestYNorm: 0.42,
+      headYNorm: 0.19,
+      score: 0.92,
+      hasPhoneInHand: false,
+    };
+    const friendSidePhone: DetectedPersonBox = {
+      id: 'person-friend',
+      xNorm: 0.2,
+      yNorm: 0.24,
+      widthNorm: 0.15,
+      heightNorm: 0.52,
+      centerXNorm: 0.275,
+      chestYNorm: 0.43,
+      headYNorm: 0.21,
+      score: 0.89,
+      hasPhoneInHand: true,
+    };
+
+    // Aiming straight at the empty-handed bystander must NOT lock onto Arjun!
+    const lockOnBystander = resolveRealWorldTargetLock({
+      myUserId: me.userId,
+      myTeamNumber: me.teamNumber,
+      isTeamMode: false,
+      friendlyFire: false,
+      myLat,
+      myLng,
+      myLocalPos: { x: 0, z: 0 },
+      myHeadingDeg: 0,
+      players: [me, leftEnemy],
+      detectedPersons: [friendSidePhone, bystanderCenter],
+      visionReady: true,
+      maxRangeMeters: 120,
+    });
+    expect(lockOnBystander).toBeNull();
+
+    // Strict Phone-Only mode blocks empty-handed target even when lone person is centered
+    const strictBlocked = resolveRealWorldTargetLock({
+      myUserId: me.userId,
+      myTeamNumber: me.teamNumber,
+      isTeamMode: false,
+      friendlyFire: false,
+      myLat,
+      myLng,
+      myLocalPos: { x: 0, z: 0 },
+      myHeadingDeg: 0,
+      players: [me, leftEnemy],
+      detectedPersons: [bystanderCenter],
+      visionReady: true,
+      requirePhoneInHand: true,
+      maxRangeMeters: 120,
+    });
+    expect(strictBlocked).toBeNull();
   });
 });
