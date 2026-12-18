@@ -34,7 +34,7 @@ export const CustomSettingsSchema = z.object({
     .min(30)
     .max(1000)
     .default(DEFAULT_PLAY_AREA_METERS),
-  requireCalibration: z.boolean().default(true),
+  requireCalibration: z.boolean().default(false),
   zoneDamagePerSecond: z.number().int().min(1).max(30).default(6),
   arenaCenterLat: z.number().finite().min(-90).max(90).optional(),
   arenaCenterLng: z.number().finite().min(-180).max(180).optional(),

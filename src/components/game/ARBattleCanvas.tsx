@@ -13,7 +13,6 @@ import type {
 
 export interface ActiveProjectileEffect {
   id: string;
-  /** Screen-space normalized hit destination [0..1] in camera feed */
   targetScreenX: number;
   targetScreenY: number;
   distanceMeters: number;
@@ -39,8 +38,8 @@ interface ARBattleCanvasProps {
 }
 
 /**
- * Projects a plasma laser bolt + impact shockwave burst directly onto the
- * real person's screen position in the camera view.
+ * Projects a plasma laser bolt + impact shockwave directly onto the
+ * real person's position in the live camera feed without cluttering the view.
  */
 function CameraSpaceLaserFX({ effect }: { effect: ActiveProjectileEffect }) {
   const { camera } = useThree();
@@ -49,14 +48,13 @@ function CameraSpaceLaserFX({ effect }: { effect: ActiveProjectileEffect }) {
   const ringRef = useRef<THREE.Mesh | null>(null);
 
   useFrame(() => {
-    const elapsed = (Date.now() - effect.createdAtMs) / 260;
+    const elapsed = (Date.now() - effect.createdAtMs) / 240;
     const t = Math.max(0, Math.min(1, elapsed));
 
-    // Origin near bottom-right first-person weapon muzzle in camera view
     const ndcTargetX = (effect.targetScreenX - 0.5) * 2;
     const ndcTargetY = (0.5 - effect.targetScreenY) * 2;
 
-    const muzzleVec = new THREE.Vector3(0.32, -0.28, -0.55).applyQuaternion(
+    const muzzleVec = new THREE.Vector3(0.2, -0.22, -0.45).applyQuaternion(
       camera.quaternion
     );
     const muzzleWorld = camera.position.clone().add(muzzleVec);
@@ -79,36 +77,36 @@ function CameraSpaceLaserFX({ effect }: { effect: ActiveProjectileEffect }) {
 
     if (shockRef.current) {
       shockRef.current.position.copy(targetWorld);
-      const scale = t > 0.55 ? (1.15 - t) * (effect.hitConfirmed ? 2.4 : 1.1) : 0.01;
+      const scale = t > 0.5 ? (1.15 - t) * (effect.hitConfirmed ? 2.8 : 1.1) : 0.01;
       shockRef.current.scale.setScalar(Math.max(0.01, scale));
-      shockRef.current.visible = t >= 0.55 && t < 1;
+      shockRef.current.visible = t >= 0.5 && t < 1;
     }
 
     if (ringRef.current) {
       ringRef.current.position.copy(targetWorld);
       ringRef.current.quaternion.copy(camera.quaternion);
-      const ringScale = t > 0.55 ? (t - 0.5) * (effect.hitConfirmed ? 3.2 : 1.5) : 0.01;
+      const ringScale = t > 0.5 ? (t - 0.45) * (effect.hitConfirmed ? 3.5 : 1.5) : 0.01;
       ringRef.current.scale.setScalar(Math.max(0.01, ringScale));
-      ringRef.current.visible = t >= 0.55 && t < 1;
+      ringRef.current.visible = t >= 0.5 && t < 1;
     }
   });
 
   return (
     <group>
       <mesh ref={boltRef}>
-        <cylinderGeometry args={[0.025, 0.04, 0.9, 8]} />
+        <cylinderGeometry args={[0.02, 0.035, 0.85, 8]} />
         <meshBasicMaterial color={effect.color} />
       </mesh>
       <mesh ref={shockRef}>
-        <sphereGeometry args={[0.25, 12, 12]} />
-        <meshBasicMaterial color={effect.color} transparent opacity={0.85} />
+        <sphereGeometry args={[0.24, 12, 12]} />
+        <meshBasicMaterial color={effect.color} transparent opacity={0.9} />
       </mesh>
       <mesh ref={ringRef}>
-        <ringGeometry args={[0.22, 0.34, 24]} />
+        <ringGeometry args={[0.24, 0.36, 24]} />
         <meshBasicMaterial
           color={effect.hitConfirmed ? '#f43f5e' : '#38bdf8'}
           transparent
-          opacity={0.85}
+          opacity={0.9}
           side={THREE.DoubleSide}
         />
       </mesh>
@@ -125,8 +123,6 @@ function SceneController({
   localArenaPosition,
   headingDeg,
   lookPitch,
-  recoilImpulse,
-  isReloading,
   projectiles,
   webxrSession = null,
   xrManagerRef,
@@ -135,40 +131,13 @@ function SceneController({
   xrManagerRef: React.RefObject<THREE.WebXRManager | null>;
 }) {
   const { camera, gl } = useThree();
-  const weaponGroupRef = useRef<THREE.Group | null>(null);
-  const muzzleFlashRef = useRef<THREE.Mesh | null>(null);
 
-  useFrame((state) => {
+  useFrame(() => {
     const yawRad = -(headingDeg * Math.PI) / 180;
-
     if (!gl.xr.isPresenting) {
       camera.position.set(localArenaPosition.x, 1.55, localArenaPosition.z);
       const euler = new THREE.Euler(lookPitch, yawRad, 0, 'YXZ');
       camera.quaternion.setFromEuler(euler);
-    }
-
-    if (weaponGroupRef.current) {
-      const sinceShot = Date.now() - recoilImpulse;
-      const recoilOffset = Math.max(0, 1 - sinceShot / 140) * 0.09;
-      const reloadTilt = isReloading ? -0.45 : 0;
-
-      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
-      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-
-      const gunPos = camera.position
-        .clone()
-        .addScaledVector(forward, 0.48 - recoilOffset)
-        .addScaledVector(right, 0.23)
-        .addScaledVector(up, -0.2 + Math.sin(state.clock.elapsedTime * 2.4) * 0.004);
-
-      weaponGroupRef.current.position.copy(gunPos);
-      weaponGroupRef.current.quaternion.copy(camera.quaternion);
-      weaponGroupRef.current.rotateX(reloadTilt + recoilOffset * 1.4);
-
-      if (muzzleFlashRef.current) {
-        muzzleFlashRef.current.visible = sinceShot >= 0 && sinceShot < 90;
-      }
     }
   });
 
@@ -177,7 +146,7 @@ function SceneController({
       <ambientLight color={ambientLightColor} intensity={ambientLightIntensity} />
       <directionalLight
         position={[12, 24, 12]}
-        intensity={1.35}
+        intensity={1.25}
         castShadow={highQualityGraphics}
       />
 
@@ -187,31 +156,10 @@ function SceneController({
         onSessionEnded={onWebXREnded}
       />
 
-      {/* Real-World GPS-Aligned AR Safe Zone Energy Boundary */}
       <SafeZoneBoundary3D
         zoneState={zoneState}
         playAreaSizeMeters={playAreaSizeMeters}
       />
-
-      {/* First-Person Virtual Energy Carbine */}
-      <group ref={weaponGroupRef}>
-        <mesh position={[0, 0, -0.1]}>
-          <boxGeometry args={[0.06, 0.085, 0.38]} />
-          <meshStandardMaterial color="#0f172a" metalness={0.85} roughness={0.22} />
-        </mesh>
-        <mesh position={[0, 0.048, -0.18]}>
-          <boxGeometry args={[0.024, 0.02, 0.24]} />
-          <meshStandardMaterial
-            color="#22d3ee"
-            emissive="#22d3ee"
-            emissiveIntensity={1.8}
-          />
-        </mesh>
-        <mesh ref={muzzleFlashRef} position={[0, 0.02, -0.34]} visible={false}>
-          <sphereGeometry args={[0.07, 8, 8]} />
-          <meshBasicMaterial color="#67e8f9" />
-        </mesh>
-      </group>
 
       {projectiles.map((effect) => (
         <CameraSpaceLaserFX key={effect.id} effect={effect} />

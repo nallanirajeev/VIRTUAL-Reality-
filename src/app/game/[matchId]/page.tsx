@@ -91,6 +91,7 @@ export default function GameMatchPage({
   const [ambientIntensity, setAmbientIntensity] = useState(0.95);
   const [reloadingLocal, setReloadingLocal] = useState(false);
   const [recoilImpulse, setRecoilImpulse] = useState(0);
+  const [muzzleFlashActive, setMuzzleFlashActive] = useState(false);
   const [projectiles, setProjectiles] = useState<ActiveProjectileEffect[]>([]);
   const [damageFlash, setDamageFlash] = useState(false);
   const [hitMarkerActive, setHitMarkerActive] = useState(false);
@@ -101,7 +102,8 @@ export default function GameMatchPage({
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
 
   const prevHpRef = useRef<number | null>(null);
-  const shotSeqRef = useRef(1);
+  const shotSeqRef = useRef(Date.now() * 100);
+  const hasAbsoluteCompassRef = useRef(false);
   const seededSpawnRef = useRef(false);
   const channelRef = useRef<ReturnType<
     ReturnType<typeof getSupabaseBrowserClient>['channel']
@@ -196,6 +198,24 @@ export default function GameMatchPage({
           ...prev.slice(-14),
           toCameraProjectile(ev, 0.5, 0.5, 10),
         ]);
+        // Apply immediate HP delta when a hit lands on a player before DB polling catches up
+        if (ev.targetId && ev.damage > 0 && typeof ev.targetHp === 'number') {
+          if (ev.targetId === currentUserId) {
+            setDamageFlash(true);
+            window.setTimeout(() => setDamageFlash(false), 320);
+          }
+          setSnapshot((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              players: prev.players.map((p) =>
+                p.userId === ev.targetId
+                  ? { ...p, hp: ev.targetHp!, isAlive: !ev.eliminated }
+                  : p
+              ),
+            };
+          });
+        }
       })
       .on(
         'postgres_changes',
@@ -266,30 +286,39 @@ export default function GameMatchPage({
     return () => navigator.geolocation.clearWatch(watchId);
   }, [readyToPlay, snapshot?.arenaCenterLat, snapshot?.arenaCenterLng]);
 
-  // Compass heading listener (supports iOS webkitCompassHeading & Android deviceorientationabsolute)
+  // Compass heading listener: prefer absolute North sensors and ignore relative overwrite
   useEffect(() => {
     if (!readyToPlay) return;
+
+    const onAbsoluteOrientation = (ev: DeviceOrientationEvent) => {
+      if (ev.alpha === null) return;
+      hasAbsoluteCompassRef.current = true;
+      const next = (360 - ev.alpha) % 360;
+      setHeadingDeg(next);
+    };
 
     const onOrientation = (ev: DeviceOrientationEvent) => {
       const webkitEv = ev as DeviceOrientationEvent & {
         webkitCompassHeading?: number;
       };
       if (typeof webkitEv.webkitCompassHeading === 'number') {
+        hasAbsoluteCompassRef.current = true;
         setHeadingDeg((webkitEv.webkitCompassHeading + 360) % 360);
-      } else if (ev.alpha !== null) {
+      } else if (!hasAbsoluteCompassRef.current && ev.alpha !== null) {
         setHeadingDeg((360 - ev.alpha) % 360);
       }
 
       if (ev.beta !== null) {
-        const pitch = Math.max(-0.65, Math.min(0.65, ((ev.beta - 75) * Math.PI) / 180));
+        const clampedBeta = Math.max(25, Math.min(130, ev.beta));
+        const pitch = Math.max(-0.4, Math.min(0.4, ((clampedBeta - 80) * Math.PI) / 180));
         setLookPitch(pitch);
       }
     };
 
-    window.addEventListener('deviceorientationabsolute', onOrientation);
+    window.addEventListener('deviceorientationabsolute', onAbsoluteOrientation);
     window.addEventListener('deviceorientation', onOrientation);
     return () => {
-      window.removeEventListener('deviceorientationabsolute', onOrientation);
+      window.removeEventListener('deviceorientationabsolute', onAbsoluteOrientation);
       window.removeEventListener('deviceorientation', onOrientation);
     };
   }, [readyToPlay]);
@@ -434,6 +463,8 @@ export default function GameMatchPage({
     }
     lastShotClientMsRef.current = now;
     setRecoilImpulse(now);
+    setMuzzleFlashActive(true);
+    window.setTimeout(() => setMuzzleFlashActive(false), 95);
 
     if (!soundMuted) playLaserFireSfx();
     if (hapticsEnabled && navigator.vibrate) {
@@ -474,6 +505,11 @@ export default function GameMatchPage({
       toCameraProjectile(optimisticFx, screenX, screenY, visualDist),
     ]);
 
+    if (!targetLock) {
+      setCombatNotice('NO LOCK — Point camera at opponent');
+      window.setTimeout(() => setCombatNotice(null), 1200);
+    }
+
     const res = await fetch(`/api/matches/${matchId}/fire`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -489,38 +525,69 @@ export default function GameMatchPage({
     });
 
     const data = await res.json();
-    if (res.ok && data.ok) {
+    if (!res.ok || data.ok === false) {
+      if (data?.code === 'OUT_OF_AMMO') {
+        handleReload();
+      } else {
+        setCombatNotice(data.error ?? data.code ?? 'Shot rejected by server');
+        window.setTimeout(() => setCombatNotice(null), 1800);
+      }
+      return;
+    }
+
+    if (data.hit && targetLock) {
+      const nextHp =
+        typeof data.targetHp === 'number'
+          ? data.targetHp
+          : Math.max(0, targetLock.player.hp - Number(data.damageApplied ?? 25));
+
+      setSnapshot((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          players: prev.players.map((p) =>
+            p.userId === targetLock.player.userId
+              ? { ...p, hp: nextHp, isAlive: !data.eliminated }
+              : p
+          ),
+        };
+      });
+
       channelRef.current?.send({
         type: 'broadcast',
         event: 'combat_fx',
         payload: {
           ...optimisticFx,
-          damage: data.hit ? Number(data.damageApplied ?? 0) : 0,
+          targetHp: nextHp,
+          damage: Number(data.damageApplied ?? 0),
           eliminated: Boolean(data.eliminated),
         },
       });
 
-      if (data.hit) {
-        setHitMarkerActive(true);
-        window.setTimeout(() => setHitMarkerActive(false), 220);
-        if (!soundMuted) {
-          if (data.eliminated) playEliminationSfx();
-          else playHitMarkerSfx();
-        }
-        setCombatNotice(
-          data.eliminated
-            ? `ELIMINATED ${targetLock?.player.displayName ?? 'OPPONENT'}!`
-            : `HIT ${targetLock?.player.displayName ?? ''} (-${data.damageApplied ?? 25} HP)`
-        );
-        window.setTimeout(() => setCombatNotice(null), 1600);
-      } else if (data.blockedFriendlyFire) {
-        setCombatNotice('FRIENDLY FIRE BLOCKED');
-        window.setTimeout(() => setCombatNotice(null), 1400);
+      setHitMarkerActive(true);
+      window.setTimeout(() => setHitMarkerActive(false), 220);
+      if (!soundMuted) {
+        if (data.eliminated) playEliminationSfx();
+        else playHitMarkerSfx();
       }
-      fetchSnapshot();
-    } else if (data?.code === 'OUT_OF_AMMO') {
-      handleReload();
+      setCombatNotice(
+        data.eliminated
+          ? `ELIMINATED ${targetLock.player.displayName}!`
+          : `HIT ${targetLock.player.displayName} (${nextHp} HP left)`
+      );
+      window.setTimeout(() => setCombatNotice(null), 1600);
+    } else if (data.blockedFriendlyFire) {
+      setCombatNotice('FRIENDLY FIRE BLOCKED');
+      window.setTimeout(() => setCombatNotice(null), 1400);
+    } else {
+      channelRef.current?.send({
+        type: 'broadcast',
+        event: 'combat_fx',
+        payload: { ...optimisticFx, damage: 0, eliminated: false },
+      });
     }
+
+    fetchSnapshot();
   }
 
   async function handleReload() {
@@ -749,11 +816,19 @@ export default function GameMatchPage({
             insideSafeZone={insideSafeZone}
             damageFlash={damageFlash}
             hitMarkerActive={hitMarkerActive}
+            muzzleFlashActive={muzzleFlashActive}
             soundMuted={soundMuted}
             combatNotice={combatNotice}
             onLookDrag={(deltaDeg, deltaPitch) => {
               setHeadingDeg((h) => (h + deltaDeg + 360) % 360);
-              setLookPitch((p) => Math.max(-0.7, Math.min(0.7, p + deltaPitch)));
+              setLookPitch((p) => Math.max(-0.5, Math.min(0.5, p + deltaPitch)));
+            }}
+            onCalibrateAim={() => {
+              hasAbsoluteCompassRef.current = false;
+              setHeadingDeg(0);
+              setLookPitch(0);
+              setCombatNotice('Compass reset to 0° North');
+              window.setTimeout(() => setCombatNotice(null), 1200);
             }}
             onFire={handleFire}
             onReload={handleReload}

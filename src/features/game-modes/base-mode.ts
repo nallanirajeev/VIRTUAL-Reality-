@@ -55,7 +55,7 @@ export abstract class BaseGameModeManager implements IGameModeManager {
       friendlyFire: overrides?.friendlyFire ?? def.allowsFriendlyFire,
       playAreaSizeMeters:
         overrides?.playAreaSizeMeters ?? def.defaultPlayAreaSizeMeters,
-      requireCalibration: overrides?.requireCalibration ?? true,
+      requireCalibration: overrides?.requireCalibration ?? false,
       zoneDamagePerSecond: overrides?.zoneDamagePerSecond ?? 6,
     };
   }

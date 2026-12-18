@@ -222,20 +222,17 @@ export function ARCameraFeed({
   ]);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-slate-950">
+    <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-black">
       <video
         ref={videoRef}
         playsInline
         muted
         autoPlay
-        className={`h-full w-full object-cover transition-opacity duration-300 ${
+        className={`h-full w-full object-cover transition-opacity duration-200 ${
           active && hasStream ? 'opacity-100' : 'opacity-0'
         }`}
       />
       <canvas ref={sampleCanvasRef} className="hidden" />
-      {!(active && hasStream) ? (
-        <div className="arena-grid-bg absolute inset-0" />
-      ) : null}
     </div>
   );
 }

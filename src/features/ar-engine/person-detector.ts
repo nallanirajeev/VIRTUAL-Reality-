@@ -1,8 +1,7 @@
 import { FilesetResolver, ObjectDetector } from '@mediapipe/tasks-vision';
 import type { DetectedPersonBox } from '@/features/ar-engine/geo';
 
-const MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite';
+const MODEL_URL = '/mediapipe/models/efficientdet_lite0.tflite';
 
 /**
  * On-device real-time person detector powered by MediaPipe Tasks Vision.

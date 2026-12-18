@@ -55,8 +55,9 @@ export function TacticalRealMap({
       touchZoom: expanded,
     });
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      maxZoom: 20,
+    // 100% public OpenStreetMap tile server (zero API keys required)
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
     }).addTo(map);
 
     outerRef.current = L.circle([centerLat, centerLng], {
@@ -188,11 +189,11 @@ export function TacticalRealMap({
   return (
     <div
       ref={containerRef}
-      className={
+      className={`osm-dark-tiles ${
         expanded
           ? 'h-[70vh] w-full rounded-2xl border border-cyan-500/40'
           : 'h-28 w-28 rounded-xl border border-cyan-500/40 sm:h-32 sm:w-32'
-      }
+      }`}
     />
   );
 }

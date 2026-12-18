@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AppNavbar } from '@/components/navigation/AppNavbar';
 import { GlassCard } from '@/components/ui/primitives';
+import { isSupabaseConfigured } from '@/config/env';
 import { SAFETY_RULES_CHECKLIST } from '@/constants/game';
 import { detectDeviceCapabilities } from '@/features/ar-engine/compatibility';
 import type {
@@ -92,6 +93,17 @@ export function DashboardClient({ profile, statistics }: DashboardClientProps) {
       <AppNavbar username={profile?.username} />
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 pt-8">
+        {!isSupabaseConfigured() ? (
+          <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs text-rose-200">
+            <strong>Missing Supabase Environment Variables:</strong> Add{' '}
+            <code>NEXT_PUBLIC_SUPABASE_URL</code>,{' '}
+            <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>,{' '}
+            <code>SUPABASE_SERVICE_ROLE_KEY</code>, and{' '}
+            <code>INVITATION_SIGNING_SECRET</code> in Vercel Project Settings → Environment
+            Variables and redeploy.
+          </div>
+        ) : null}
+
         <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-cyan-400">

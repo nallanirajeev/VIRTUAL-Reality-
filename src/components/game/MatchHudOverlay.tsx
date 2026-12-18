@@ -57,9 +57,11 @@ interface MatchHudOverlayProps {
   insideSafeZone: boolean;
   damageFlash: boolean;
   hitMarkerActive: boolean;
+  muzzleFlashActive: boolean;
   soundMuted: boolean;
   combatNotice: string | null;
   onLookDrag: (deltaDeg: number, deltaPitch: number) => void;
+  onCalibrateAim: () => void;
   onFire: () => void;
   onReload: () => void;
   onToggleMute: () => void;
@@ -100,9 +102,11 @@ export function MatchHudOverlay({
   insideSafeZone,
   damageFlash,
   hitMarkerActive,
+  muzzleFlashActive,
   soundMuted,
   combatNotice,
   onLookDrag,
+  onCalibrateAim,
   onFire,
   onReload,
   onToggleMute,
@@ -133,6 +137,11 @@ export function MatchHudOverlay({
       {/* Peripheral Damage Flash Vignette */}
       {damageFlash ? (
         <div className="pointer-events-none fixed inset-0 z-30 border-[12px] border-rose-500/80 bg-rose-600/20" />
+      ) : null}
+
+      {/* Brief Muzzle Flash Pulse when Firing */}
+      {muzzleFlashActive ? (
+        <div className="pointer-events-none fixed bottom-20 right-16 z-30 h-28 w-28 rounded-full bg-cyan-300/35 blur-xl" />
       ) : null}
 
       {/* Touch look surface behind HUD controls */}
@@ -369,7 +378,7 @@ export function MatchHudOverlay({
             </button>
           </div>
 
-          <div className="glass-panel flex flex-col items-end gap-0.5 rounded-xl px-2.5 py-1.5 text-[10px]">
+          <div className="glass-panel flex flex-col items-end gap-1 rounded-xl px-2.5 py-1.5 text-[10px]">
             <span className="flex items-center gap-1 text-slate-300">
               <LocateFixed className="h-3 w-3 text-cyan-400" />
               {gpsAccuracyM !== null ? `GPS ±${Math.round(gpsAccuracyM)}m` : 'GPS Pending'}
@@ -380,8 +389,15 @@ export function MatchHudOverlay({
                 ? 'Vision AI Ready'
                 : visionStatus === 'loading'
                 ? 'Loading AI...'
-                : 'Compass Mode'}
+                : 'Compass Lock'}
             </span>
+            <button
+              type="button"
+              onClick={onCalibrateAim}
+              className="mt-0.5 rounded bg-slate-800 px-2 py-0.5 text-[9px] font-bold text-cyan-300 hover:bg-slate-700"
+            >
+              Reset Compass
+            </button>
           </div>
         </div>
       </div>
@@ -464,7 +480,10 @@ export function MatchHudOverlay({
 
             <button
               type="button"
-              onClick={onFire}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onFire();
+              }}
               disabled={isReloading || me.ammo <= 0}
               className={`flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 font-black shadow-2xl transition active:scale-90 disabled:opacity-45 ${
                 targetLock

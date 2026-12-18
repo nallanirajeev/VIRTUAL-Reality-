@@ -256,6 +256,7 @@ export interface RealtimeCombatVisualEvent {
   eventId: string;
   actorId: string;
   targetId: string | null;
+  targetHp?: number;
   origin: Vector3Tuple;
   hitPoint: Vector3Tuple;
   damage: number;

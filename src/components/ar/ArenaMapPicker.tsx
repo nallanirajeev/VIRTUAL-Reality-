@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { LocateFixed, MapPin, Satellite } from 'lucide-react';
+import { LocateFixed, MapPin, Moon, Search, Sun } from 'lucide-react';
 import { DEFAULT_ARENA_RADIUS_METERS } from '@/constants/game';
 
 interface ArenaMapPickerProps {
@@ -23,14 +23,15 @@ export function ArenaMapPicker({
 }: ArenaMapPickerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markerRef = useRef<L.CircleMarker | null>(null);
   const outerCircleRef = useRef<L.Circle | null>(null);
   const stage2CircleRef = useRef<L.Circle | null>(null);
   const stage3CircleRef = useRef<L.Circle | null>(null);
 
-  const [satellite, setSatellite] = useState(false);
+  const [darkTiles, setDarkTiles] = useState(true);
   const [locating, setLocating] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -43,13 +44,11 @@ export function ArenaMapPicker({
       zoomControl: true,
     });
 
-    const layer = L.tileLayer(
-      'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      {
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
-        maxZoom: 20,
-      }
-    ).addTo(map);
+    // 100% public OpenStreetMap tile server (zero API keys required)
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
+    }).addTo(map);
 
     const outer = L.circle([centerLat, centerLng], {
       radius: radiusMeters,
@@ -91,11 +90,24 @@ export function ArenaMapPicker({
     });
 
     mapRef.current = map;
-    tileLayerRef.current = layer;
     outerCircleRef.current = outer;
     stage2CircleRef.current = s2;
     stage3CircleRef.current = s3;
     markerRef.current = pin;
+
+    // Auto-center on host GPS when opening Create Room
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          onChangeLocation(
+            Number(pos.coords.latitude.toFixed(6)),
+            Number(pos.coords.longitude.toFixed(6))
+          );
+        },
+        () => {},
+        { enableHighAccuracy: true, timeout: 6000 }
+      );
+    }
 
     return () => {
       map.remove();
@@ -104,7 +116,6 @@ export function ArenaMapPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync map layers when lat/lng or radius changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -121,26 +132,10 @@ export function ArenaMapPicker({
     map.panTo(latLng, { animate: true });
   }, [centerLat, centerLng, radiusMeters]);
 
-  // Switch between Dark Tactical Streets & Satellite Imagery
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current);
-    }
-    const url = satellite
-      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-      : 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-    tileLayerRef.current = L.tileLayer(url, {
-      attribution: satellite ? '&copy; Esri Satellite' : '&copy; OpenStreetMap &copy; CARTO',
-      maxZoom: 20,
-    }).addTo(map);
-  }, [satellite]);
-
   function handleUseCurrentGps() {
     setGpsError(null);
     if (!navigator.geolocation) {
-      setGpsError('Geolocation is unsupported in this browser. Tap the map to drop pin.');
+      setGpsError('Geolocation is unsupported here. Search a place or tap the map.');
       return;
     }
     setLocating(true);
@@ -154,7 +149,7 @@ export function ArenaMapPicker({
       },
       (err) => {
         setGpsError(
-          `GPS unavailable (${err.message}). Tap anywhere on the map to set the outdoor play zone.`
+          `GPS unavailable (${err.message}). Search a park/address or tap the map.`
         );
         setLocating(false);
       },
@@ -162,32 +157,89 @@ export function ArenaMapPicker({
     );
   }
 
+  async function handlePlaceSearch() {
+    const q = searchQuery.trim();
+    if (!q) return;
+    setGpsError(null);
+    setSearching(true);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
+          q
+        )}`
+      );
+      const data = (await res.json()) as Array<{ lat?: string; lon?: string }>;
+      const match = data[0];
+      if (!match?.lat || !match.lon) {
+        setGpsError('Place not found on OpenStreetMap. Try a broader park or city name.');
+        return;
+      }
+      onChangeLocation(Number(Number(match.lat).toFixed(6)), Number(Number(match.lon).toFixed(6)));
+    } catch {
+      setGpsError('Unable to reach OpenStreetMap search.');
+    } finally {
+      setSearching(false);
+    }
+  }
+
   return (
     <div className="space-y-3 rounded-2xl border border-cyan-500/30 bg-slate-950/75 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
           <MapPin className="h-4 w-4" />
-          Real-World Outdoor Play Area & Safe Zone
+          OpenStreetMap Outdoor Play Zone (Zero API Key)
         </div>
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={() => setSatellite((s) => !s)}
+            onClick={() => setDarkTiles((d) => !d)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-cyan-400"
           >
-            <Satellite className="h-3.5 w-3.5 text-cyan-400" />
-            {satellite ? 'Street Map' : 'Satellite'}
+            {darkTiles ? (
+              <Sun className="h-3.5 w-3.5 text-amber-300" />
+            ) : (
+              <Moon className="h-3.5 w-3.5 text-cyan-300" />
+            )}
+            {darkTiles ? 'Standard Map' : 'Dark Tactical'}
           </button>
           <button
             type="button"
             onClick={handleUseCurrentGps}
             disabled={locating}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-400/20 border border-cyan-400/40 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-400/30 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-400/20 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-400/30 disabled:opacity-50"
           >
             <LocateFixed className="h-3.5 w-3.5" />
-            {locating ? 'Locating...' : 'Center on My GPS'}
+            {locating ? 'Locating...' : 'My GPS'}
           </button>
         </div>
+      </div>
+
+      {/* Public OpenStreetMap Place Search */}
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handlePlaceSearch();
+              }
+            }}
+            placeholder="Search park, campus, or street on OpenStreetMap..."
+            className="w-full rounded-xl border border-slate-700 bg-slate-900/90 py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={handlePlaceSearch}
+          disabled={searching}
+          className="rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-white hover:border-cyan-400 disabled:opacity-50"
+        >
+          {searching ? '...' : 'Find'}
+        </button>
       </div>
 
       {gpsError ? (
@@ -198,7 +250,9 @@ export function ArenaMapPicker({
 
       <div
         ref={containerRef}
-        className="h-64 w-full overflow-hidden rounded-xl border border-slate-800"
+        className={`h-64 w-full overflow-hidden rounded-xl border border-slate-800 ${
+          darkTiles ? 'osm-dark-tiles' : ''
+        }`}
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs">

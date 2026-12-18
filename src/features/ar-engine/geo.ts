@@ -147,8 +147,8 @@ export function resolveRealWorldTargetLock(params: {
   // Find the detected person closest to the center crosshair
   const centerPerson = [...params.detectedPersons]
     .filter((b) => {
-      const horizOk = Math.abs(b.centerXNorm - 0.5) <= 0.24;
-      const vertOk = b.yNorm <= 0.65 && b.yNorm + b.heightNorm >= 0.35;
+      const horizOk = Math.abs(b.centerXNorm - 0.5) <= 0.28;
+      const vertOk = b.yNorm <= 0.72 && b.yNorm + b.heightNorm >= 0.28;
       return horizOk && vertOk;
     })
     .sort(
@@ -209,7 +209,7 @@ export function resolveRealWorldTargetLock(params: {
 
   if (candidates.length === 0) return null;
 
-  // 1) Vision Person Box detected in crosshair -> pair with best bearing/proximity opponent
+  // 1) Vision Person Box detected in crosshair -> pair with closest bearing / proximity opponent
   if (centerPerson) {
     const personOffsetDeg = (centerPerson.centerXNorm - 0.5) * hfov;
     const bearingMatched = [...candidates].sort(
@@ -220,13 +220,14 @@ export function resolveRealWorldTargetLock(params: {
 
     if (bearingMatched) {
       const angularErr = Math.abs(bearingMatched.angleDeltaDeg - personOffsetDeg);
-      // Allow short-range GPS jitter (friends < 18m apart) or matching direction <= 58°
-      if (angularErr <= 58 || bearingMatched.distanceMeters <= 18 || candidates.length === 1) {
+      // Friends outdoors within 25m often have 5-12m GPS drift or indoor magnetometer offset;
+      // if vision sees a person directly in the crosshair, allow lock cleanly
+      if (angularErr <= 70 || bearingMatched.distanceMeters <= 25 || candidates.length === 1) {
         return {
           ...bearingMatched,
           visionBox: centerPerson,
           lockSource:
-            angularErr <= 58 ? 'vision-and-compass' : 'vision-proximity',
+            angularErr <= 45 ? 'vision-and-compass' : 'vision-proximity',
           screenXNorm: centerPerson.centerXNorm,
           screenYNorm: centerPerson.chestYNorm,
         };
@@ -234,9 +235,12 @@ export function resolveRealWorldTargetLock(params: {
     }
   }
 
-  // 2) Fallback: Compass + GPS tight crosshair cone (for longer distances where person box is small)
+  // 2) Compass + GPS / Close-range fallback when person bounding box is distant or loading
   const compassMatched = candidates
-    .filter((c) => Math.abs(c.angleDeltaDeg) <= 18)
+    .filter((c) => {
+      const coneDeg = c.distanceMeters <= 16 ? 42 : 26;
+      return Math.abs(c.angleDeltaDeg) <= coneDeg;
+    })
     .sort((a, b) => Math.abs(a.angleDeltaDeg) - Math.abs(b.angleDeltaDeg))[0];
 
   if (!compassMatched) return null;

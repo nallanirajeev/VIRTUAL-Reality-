@@ -60,9 +60,9 @@ export function validateVirtualHit(input: HitValidationInput): HitValidationResu
     input.targetPosition.z - input.origin.z
   );
 
-  // If on-device vision locked onto a real person within short outdoor GPS jitter range (<= 18m),
-  // accept the hit as long as target is within maxRangeMeters (accounts for 5-12m mobile GPS drift)
-  if (input.visionDetected && targetHorizDist <= 18) {
+  // If on-device camera vision locked onto a real person within weapon range,
+  // confirm the hit cleanly regardless of mobile GPS/magnetometer drift (up to 45m).
+  if (input.visionDetected && targetHorizDist <= Math.min(input.maxRangeMeters, 45)) {
     return {
       isHit: true,
       distanceMeters: Number(Math.max(1.5, targetHorizDist).toFixed(2)),
@@ -76,7 +76,9 @@ export function validateVirtualHit(input: HitValidationInput): HitValidationResu
 
   const effectiveHitRadius = Math.max(
     input.hitRadiusMeters,
-    input.visionDetected ? Math.min(8, targetHorizDist * 0.42) : Math.min(4.5, targetHorizDist * 0.25)
+    input.visionDetected
+      ? Math.min(16, targetHorizDist * 0.55)
+      : Math.min(10, targetHorizDist * 0.38)
   );
 
   // Test multiple vertical sample centers along standing player body [0.45m .. 1.45m]
