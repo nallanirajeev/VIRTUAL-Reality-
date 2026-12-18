@@ -174,9 +174,34 @@ export default function LobbyPage({
 
   const myMember = members.find((m) => m.userId === currentUserId);
   const isHost = Boolean(room && currentUserId && room.hostId === currentUserId);
+  const isTeamMode = Boolean(room && room.settings.teamSize > 1);
+  const distinctTeamsCount = new Set(members.map((m) => m.teamNumber)).size;
+  const hasOpposingTeams = !isTeamMode || distinctTeamsCount >= 2;
   const allReady =
     members.length >= 2 &&
-    members.every((m) => m.isHost || m.isReady);
+    members.every((m) => m.isHost || m.isReady) &&
+    hasOpposingTeams;
+
+  async function handleSwitchTeam(teamNumber: number) {
+    if (!room || !myMember || myMember.teamNumber === teamNumber) return;
+    setActionLoading(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/rooms/team', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: room.id, teamNumber }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setError(d.error ?? 'Unable to switch teams.');
+      } else {
+        await loadRoomState();
+      }
+    } finally {
+      setActionLoading(false);
+    }
+  }
 
   async function handleToggleReady() {
     if (!room || !myMember) return;
@@ -450,6 +475,51 @@ export default function LobbyPage({
                     })}
                   </div>
 
+                  {isTeamMode && myMember ? (
+                    <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                      <div className="mb-2 flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-200">
+                          Switch Your Team (Current: Team {myMember.teamNumber})
+                        </span>
+                        {!hasOpposingTeams && members.length >= 2 ? (
+                          <span className="text-amber-300">
+                            Need at least 2 opposing teams to start
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {Array.from(
+                          {
+                            length: Math.min(
+                              6,
+                              Math.max(2, Math.ceil(room.maxPlayers / room.settings.teamSize))
+                            ),
+                          },
+                          (_, idx) => idx + 1
+                        ).map((teamNum) => {
+                          const active = myMember.teamNumber === teamNum;
+                          const color = TEAM_COLORS[teamNum] ?? '#22d3ee';
+                          return (
+                            <button
+                              key={teamNum}
+                              type="button"
+                              disabled={actionLoading || active}
+                              onClick={() => void handleSwitchTeam(teamNum)}
+                              className={`rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                                active
+                                  ? 'border-cyan-400 bg-cyan-400/20 text-white'
+                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                              }`}
+                              style={active ? { borderColor: color, color } : undefined}
+                            >
+                              Team {teamNum}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
                   <div className="mt-5 flex flex-wrap gap-3">
                     {!isHost && myMember ? (
                       <ActionButton
@@ -474,6 +544,8 @@ export default function LobbyPage({
                         <Play className="h-4 w-4" />
                         {members.length < 2
                           ? 'Waiting for 2+ Players'
+                          : !hasOpposingTeams
+                          ? 'Need 2+ Opposing Teams'
                           : allReady
                           ? 'Start AR Battle Royale'
                           : 'Waiting for Players Ready'}

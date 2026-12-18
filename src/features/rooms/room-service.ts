@@ -587,6 +587,8 @@ export async function joinPrivateRoom(input: {
   }
 
   // Balance team assignment according to mode settings
+  // For team modes (DUO/SQUAD/CUSTOM), spread initial players across opposing teams
+  // (Team 1 vs Team 2) so a 2-player room never puts everyone on the same team!
   const settings = room.settings as CustomModeSettings;
   const teamSize = Math.max(1, settings.teamSize ?? 1);
   let assignedTeam = 1;
@@ -597,14 +599,36 @@ export async function joinPrivateRoom(input: {
       assignedTeam++;
     }
   } else {
+    const maxTeams = Math.max(2, Math.ceil(Number(room.max_players) / teamSize));
     const teamCounts = new Map<number, number>();
+    for (let t = 1; t <= maxTeams; t++) {
+      teamCounts.set(t, 0);
+    }
     for (const m of members ?? []) {
       const t = Number(m.team_number);
       teamCounts.set(t, (teamCounts.get(t) ?? 0) + 1);
     }
-    while ((teamCounts.get(assignedTeam) ?? 0) >= teamSize) {
-      assignedTeam++;
+    // Balance first across Team 1 & Team 2, then open Team 3+ once 1 & 2 reach teamSize
+    const initialPool = Math.min(maxTeams, 2);
+    let bestTeam = 1;
+    let bestCount = Number.POSITIVE_INFINITY;
+    for (let t = 1; t <= initialPool; t++) {
+      const c = teamCounts.get(t) ?? 0;
+      if (c < teamSize && c < bestCount) {
+        bestCount = c;
+        bestTeam = t;
+      }
     }
+    if (bestCount === Number.POSITIVE_INFINITY) {
+      for (let t = 1; t <= maxTeams; t++) {
+        const c = teamCounts.get(t) ?? 0;
+        if (c < teamSize && c < bestCount) {
+          bestCount = c;
+          bestTeam = t;
+        }
+      }
+    }
+    assignedTeam = bestTeam;
   }
 
   const { error: insertErr } = await admin.from('room_members').insert({
@@ -747,4 +771,72 @@ export async function getRoomLobbyState(roomCode: string, requesterId: string) {
         }
       : null,
   };
+}
+
+export async function switchRoomMemberTeam(
+  roomId: string,
+  userId: string,
+  targetTeam: number
+) {
+  const admin = getSupabaseAdminClient();
+  const { data: room } = await admin
+    .from('rooms')
+    .select('id, status, max_players, settings')
+    .eq('id', roomId)
+    .maybeSingle();
+
+  if (!room) {
+    throw new RoomServiceError('Room not found.', 404, 'ROOM_NOT_FOUND');
+  }
+  if (room.status !== 'waiting') {
+    throw new RoomServiceError(
+      'Teams cannot be changed after match start.',
+      409,
+      'ROOM_NOT_WAITING'
+    );
+  }
+
+  const settings = room.settings as CustomModeSettings;
+  const teamSize = Math.max(1, settings.teamSize ?? 1);
+  const maxTeams = Math.max(2, Math.ceil(Number(room.max_players) / teamSize));
+
+  if (teamSize <= 1) {
+    throw new RoomServiceError(
+      'Team switching is only available in Duo, Squad, or Team Custom modes.',
+      400,
+      'SOLO_MODE_NO_TEAMS'
+    );
+  }
+  if (targetTeam < 1 || targetTeam > maxTeams) {
+    throw new RoomServiceError('Invalid team number.', 400, 'INVALID_TEAM');
+  }
+
+  const { count } = await admin
+    .from('room_members')
+    .select('*', { count: 'exact', head: true })
+    .eq('room_id', roomId)
+    .eq('team_number', targetTeam)
+    .neq('user_id', userId);
+
+  if ((count ?? 0) >= teamSize) {
+    throw new RoomServiceError(
+      `Team ${targetTeam} is already full (max ${teamSize} players).`,
+      409,
+      'TEAM_FULL'
+    );
+  }
+
+  const { data: updated, error } = await admin
+    .from('room_members')
+    .update({ team_number: targetTeam })
+    .eq('room_id', roomId)
+    .eq('user_id', userId)
+    .select('team_number')
+    .maybeSingle();
+
+  if (error || !updated) {
+    throw new RoomServiceError('Room membership not found.', 404, 'NOT_MEMBER');
+  }
+
+  return { teamNumber: Number(updated.team_number) };
 }

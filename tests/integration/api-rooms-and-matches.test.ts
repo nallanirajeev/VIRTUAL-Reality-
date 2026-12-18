@@ -260,6 +260,7 @@ import { POST as joinRoom } from '@/app/api/rooms/join/route';
 import { POST as rematchRoom } from '@/app/api/rooms/rematch/route';
 import { POST as createRoom } from '@/app/api/rooms/route';
 import { POST as startMatch } from '@/app/api/rooms/start/route';
+import { POST as switchTeam } from '@/app/api/rooms/team/route';
 
 describe('Rooms, QR Invites, Authorization & Combat API Integration', () => {
   beforeEach(() => {
@@ -492,5 +493,73 @@ describe('Rooms, QR Invites, Authorization & Combat API Integration', () => {
     expect(rematchJson.ok).toBe(true);
     expect(mockState.db.rooms[0]?.status).toBe('waiting');
     expect(matchRow.status).toBe('aborted');
+  });
+
+  it('balances 2-player DUO across Team 1 vs Team 2 and blocks starting single-team matches', async () => {
+    currentUserMock = { id: '11111111-1111-4111-8111-111111111111' };
+    const createRes = await createRoom(
+      new NextRequest('http://localhost/api/rooms', {
+        method: 'POST',
+        body: JSON.stringify({ gameMode: 'DUO', password: 'DuoPassword1' }),
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+
+    // Friend 2 joins DUO -> automatically placed on Team 2 (NOT Team 1!)
+    currentUserMock = { id: '22222222-2222-4222-8222-222222222222' };
+    const joinRes = await joinRoom(
+      new NextRequest('http://localhost/api/rooms/join', {
+        method: 'POST',
+        body: JSON.stringify({
+          roomCode: created.room.roomCode,
+          password: 'DuoPassword1',
+        }),
+      })
+    );
+    expect(joinRes.status).toBe(200);
+    expect(mockState.db.room_members.map((m) => m.team_number)).toEqual([1, 2]);
+
+    // If Friend 2 switches onto Team 1 (making only 1 team), Host cannot start until 2 opposing teams exist
+    mockState.db.room_members[1]!.is_ready = true;
+    const switchSameRes = await switchTeam(
+      new NextRequest('http://localhost/api/rooms/team', {
+        method: 'POST',
+        body: JSON.stringify({ roomId: created.room.id, teamNumber: 1 }),
+      })
+    );
+    expect(switchSameRes.status).toBe(200);
+
+    currentUserMock = { id: '11111111-1111-4111-8111-111111111111' };
+    const singleTeamStart = await startMatch(
+      new NextRequest('http://localhost/api/rooms/start', {
+        method: 'POST',
+        body: JSON.stringify({ roomId: created.room.id }),
+      })
+    );
+    expect(singleTeamStart.status).toBe(400);
+
+    // Friend 2 switches back to Team 2 -> match starts cleanly with 2 opposing teams
+    currentUserMock = { id: '22222222-2222-4222-8222-222222222222' };
+    await switchTeam(
+      new NextRequest('http://localhost/api/rooms/team', {
+        method: 'POST',
+        body: JSON.stringify({ roomId: created.room.id, teamNumber: 2 }),
+      })
+    );
+
+    currentUserMock = { id: '11111111-1111-4111-8111-111111111111' };
+    const startOk = await startMatch(
+      new NextRequest('http://localhost/api/rooms/start', {
+        method: 'POST',
+        body: JSON.stringify({ roomId: created.room.id }),
+      })
+    );
+    expect(startOk.status).toBe(201);
+    const { matchId } = await startOk.json();
+    const mpTeams = mockState.db.match_players
+      .filter((p) => p.match_id === matchId)
+      .map((p) => p.team_number);
+    expect(mpTeams).toEqual([1, 2]);
   });
 });

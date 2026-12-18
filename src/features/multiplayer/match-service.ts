@@ -77,6 +77,17 @@ export async function startMatchFromRoom(roomId: string, requesterId: string) {
   }
 
   const settings = room.settings as CustomModeSettings;
+  if (settings.teamSize > 1) {
+    const distinctTeams = new Set(members.map((m) => m.team_number));
+    if (distinctTeams.size < 2) {
+      throw new MatchServiceError(
+        'Team matches require players on at least 2 opposing teams. Switch one player to Team 2 before starting.',
+        400,
+        'SINGLE_TEAM_CANNOT_START'
+      );
+    }
+  }
+
   const zoneConfig = buildZoneStagesForSettings(settings);
   const startedAt = new Date().toISOString();
 

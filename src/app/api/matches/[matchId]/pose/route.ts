@@ -42,31 +42,70 @@ export async function POST(
     const settings = match.settings as CustomModeSettings;
     const half = settings.playAreaSizeMeters / 2;
 
+    let originLat =
+      match.arena_center_lat !== null && match.arena_center_lat !== undefined
+        ? Number(match.arena_center_lat)
+        : null;
+    let originLng =
+      match.arena_center_lng !== null && match.arena_center_lng !== undefined
+        ? Number(match.arena_center_lng)
+        : null;
+
+    // Auto-anchor match outdoor map origin onto first player's real GPS if host created room without GPS fix
+    if (
+      parsed.data.lat !== undefined &&
+      parsed.data.lng !== undefined &&
+      (originLat === null || originLng === null)
+    ) {
+      const { data: anchored } = await admin
+        .from('matches')
+        .update({
+          arena_center_lat: parsed.data.lat,
+          arena_center_lng: parsed.data.lng,
+        })
+        .eq('id', matchId)
+        .is('arena_center_lat', null)
+        .select('arena_center_lat, arena_center_lng')
+        .maybeSingle();
+
+      if (anchored) {
+        originLat = Number(anchored.arena_center_lat);
+        originLng = Number(anchored.arena_center_lng);
+      } else {
+        originLat = parsed.data.lat;
+        originLng = parsed.data.lng;
+      }
+    }
+
     // Convert live GPS lat/lng to canonical Arena-local meters when outdoor geo origin exists
     let rawX = parsed.data.x;
     let rawZ = parsed.data.z;
     if (
       parsed.data.lat !== undefined &&
       parsed.data.lng !== undefined &&
-      match.arena_center_lat !== null &&
-      match.arena_center_lat !== undefined &&
-      match.arena_center_lng !== null &&
-      match.arena_center_lng !== undefined
+      originLat !== null &&
+      originLng !== null
     ) {
       const local = geoToLocalMeters(
         parsed.data.lat,
         parsed.data.lng,
-        Number(match.arena_center_lat),
-        Number(match.arena_center_lng)
+        originLat,
+        originLng
       );
       rawX = local.x;
       rawZ = local.z;
     }
 
-    // Server clamps player positions inside bounded real-world play area
-    const clampedX = Math.max(-half, Math.min(half, rawX));
+    // Clamp radially inside safe play area so GPS drift never pushes player into square corner outside circle
+    const distFromOrigin = Math.hypot(rawX, rawZ);
+    let clampedX = rawX;
+    let clampedZ = rawZ;
+    if (distFromOrigin > half) {
+      const scale = (half - 0.5) / distFromOrigin;
+      clampedX = Number((rawX * scale).toFixed(3));
+      clampedZ = Number((rawZ * scale).toFixed(3));
+    }
     const clampedY = Math.max(-20, Math.min(20, parsed.data.y));
-    const clampedZ = Math.max(-half, Math.min(half, rawZ));
 
     const updatePayload: Record<string, unknown> = {
       pos_x: clampedX,

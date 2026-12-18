@@ -43,6 +43,7 @@ function CreateRoomInner() {
   const [requiresPasswordOnQr, setRequiresPasswordOnQr] = useState(true);
   const [arenaLat, setArenaLat] = useState(37.7749);
   const [arenaLng, setArenaLng] = useState(-122.4194);
+  const [hasExplicitGeo, setHasExplicitGeo] = useState(false);
   const [arenaRadius, setArenaRadius] = useState(DEFAULT_ARENA_RADIUS_METERS);
   const [shrinkInterval, setShrinkInterval] = useState(
     FAST_OUTDOOR_SHRINK_INTERVAL_SECONDS
@@ -91,16 +92,18 @@ function CreateRoomInner() {
           gameMode,
           password: password.trim(),
           requiresPasswordOnQr,
-          arenaCenterLat: arenaLat,
-          arenaCenterLng: arenaLng,
+          ...(hasExplicitGeo
+            ? { arenaCenterLat: arenaLat, arenaCenterLng: arenaLng }
+            : {}),
           arenaRadiusMeters: arenaRadius,
           zoneShrinkIntervalSeconds: effectiveInterval,
           customSettings:
             gameMode === 'CUSTOM'
               ? {
                   ...customSettings,
-                  arenaCenterLat: arenaLat,
-                  arenaCenterLng: arenaLng,
+                  ...(hasExplicitGeo
+                    ? { arenaCenterLat: arenaLat, arenaCenterLng: arenaLng }
+                    : {}),
                   arenaRadiusMeters: arenaRadius,
                   playAreaSizeMeters: arenaRadius * 2,
                   requireCalibration: false,
@@ -191,6 +194,7 @@ function CreateRoomInner() {
               onChangeLocation={(lat, lng) => {
                 setArenaLat(lat);
                 setArenaLng(lng);
+                setHasExplicitGeo(true);
               }}
               onChangeRadius={setArenaRadius}
             />
