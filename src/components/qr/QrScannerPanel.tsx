@@ -21,10 +21,16 @@ export function QrScannerPanel({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const onDecodedRef = useRef(onDecoded);
+
   const [status, setStatus] = useState<'explaining' | 'scanning' | 'error'>(
     'explaining'
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    onDecodedRef.current = onDecoded;
+  });
 
   useEffect(() => {
     return () => {
@@ -37,6 +43,19 @@ export function QrScannerPanel({
 
   async function startCameraScanner() {
     setErrorMessage(null);
+    if (
+      typeof window !== 'undefined' &&
+      !window.isSecureContext &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1'
+    ) {
+      setStatus('error');
+      setErrorMessage(
+        'Camera requires HTTPS. Open your deployed Vercel https:// URL or enter the Room ID manually below.'
+      );
+      return;
+    }
+
     if (!navigator.mediaDevices?.getUserMedia) {
       setStatus('error');
       setErrorMessage(
@@ -46,24 +65,27 @@ export function QrScannerPanel({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+      } catch (err) {
+        const name = err instanceof DOMException ? err.name : '';
+        if (name === 'NotAllowedError' || name === 'SecurityError') throw err;
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: false,
+        });
+      }
+
       streamRef.current = stream;
       setStatus('scanning');
-
-      // Wait a tick for video element mount
-      requestAnimationFrame(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => {});
-        }
-      });
     } catch (err) {
       setStatus('error');
       setErrorMessage(
@@ -74,8 +96,17 @@ export function QrScannerPanel({
     }
   }
 
+  // Attach stream after <video> mounts and scan frames cleanly
   useEffect(() => {
     if (status !== 'scanning') return;
+
+    const videoEl = videoRef.current;
+    if (videoEl && streamRef.current) {
+      videoEl.muted = true;
+      videoEl.playsInline = true;
+      videoEl.srcObject = streamRef.current;
+      void videoEl.play().catch(() => {});
+    }
 
     let cancelled = false;
     let timerId: number | null = null;
@@ -102,7 +133,7 @@ export function QrScannerPanel({
               streamRef.current.getTracks().forEach((t) => t.stop());
               streamRef.current = null;
             }
-            onDecoded(code.data);
+            onDecodedRef.current(code.data);
             return;
           }
         }
@@ -116,7 +147,7 @@ export function QrScannerPanel({
       cancelled = true;
       if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [status, onDecoded]);
+  }, [status]);
 
   return (
     <div className="glass-panel rounded-2xl p-5">
@@ -158,6 +189,9 @@ export function QrScannerPanel({
             playsInline
             muted
             autoPlay
+            onLoadedMetadata={() => {
+              videoRef.current?.play().catch(() => {});
+            }}
             className="aspect-video w-full object-cover"
           />
           <canvas ref={canvasRef} className="hidden" />

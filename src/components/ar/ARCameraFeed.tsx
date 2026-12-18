@@ -10,6 +10,7 @@ import type { ArenaCalibrationState } from '@/types/game';
 
 interface ARCameraFeedProps {
   active: boolean;
+  retryKey?: number;
   detectPersons: boolean;
   scanCalibrationQr: boolean;
   playAreaSizeMeters: number;
@@ -20,8 +21,44 @@ interface ARCameraFeedProps {
   onQrCalibrated?: (calibration: ArenaCalibrationState) => void;
 }
 
+async function acquireCameraStream(): Promise<MediaStream> {
+  const attempts: MediaStreamConstraints[] = [
+    {
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+      audio: false,
+    },
+    {
+      video: { facingMode: 'environment' },
+      audio: false,
+    },
+    {
+      video: true,
+      audio: false,
+    },
+  ];
+
+  let lastErr: unknown = null;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastErr = err;
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        throw err;
+      }
+    }
+  }
+  throw lastErr ?? new Error('Unable to access any camera device.');
+}
+
 export function ARCameraFeed({
   active,
+  retryKey = 0,
   detectPersons,
   scanCalibrationQr,
   playAreaSizeMeters,
@@ -37,35 +74,57 @@ export function ARCameraFeed({
   const visionRef = useRef<PersonVisionDetector | null>(null);
   const [hasStream, setHasStream] = useState(false);
 
+  // Store callbacks in refs so parent re-renders NEVER tear down the live camera stream
+  const onCameraStatusRef = useRef(onCameraStatus);
+  const onLightEstimateRef = useRef(onLightEstimate);
+  const onPersonsDetectedRef = useRef(onPersonsDetected);
+  const onVisionStatusRef = useRef(onVisionStatus);
+  const onQrCalibratedRef = useRef(onQrCalibrated);
+
+  useEffect(() => {
+    onCameraStatusRef.current = onCameraStatus;
+    onLightEstimateRef.current = onLightEstimate;
+    onPersonsDetectedRef.current = onPersonsDetected;
+    onVisionStatusRef.current = onVisionStatus;
+    onQrCalibratedRef.current = onQrCalibrated;
+  });
+
   useEffect(() => {
     if (!active) {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
+      setTimeout(() => setHasStream(false), 0);
       return;
     }
 
     let cancelled = false;
 
     async function openRearCamera() {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        onCameraStatus(
+      if (
+        typeof window !== 'undefined' &&
+        !window.isSecureContext &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'
+      ) {
+        onCameraStatusRef.current(
           'unsupported',
-          'Browser lacks navigator.mediaDevices.getUserMedia support.'
+          'Browser blocked camera on non-HTTPS address. Open your Vercel https:// link instead of http://IP.'
+        );
+        return;
+      }
+
+      if (!navigator.mediaDevices?.getUserMedia) {
+        onCameraStatusRef.current(
+          'unsupported',
+          'Camera API unavailable in this browser.'
         );
         return;
       }
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        });
+        const stream = await acquireCameraStream();
 
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -73,22 +132,28 @@ export function ARCameraFeed({
         }
 
         streamRef.current = stream;
-        setHasStream(true);
-        onCameraStatus('active');
 
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
+        const video = videoRef.current;
+        if (video) {
+          video.muted = true;
+          video.playsInline = true;
+          video.srcObject = stream;
+          await video.play().catch(() => {});
         }
+
+        setHasStream(true);
+        onCameraStatusRef.current('active');
       } catch (err) {
         const msg =
-          err instanceof Error ? err.message : 'Camera permission denied';
+          err instanceof Error
+            ? `Camera blocked or busy: ${err.message}`
+            : 'Camera permission denied';
         setHasStream(false);
-        onCameraStatus('denied', msg);
+        onCameraStatusRef.current('denied', msg);
       }
     }
 
-    openRearCamera();
+    void openRearCamera();
 
     return () => {
       cancelled = true;
@@ -98,7 +163,7 @@ export function ARCameraFeed({
       }
       setTimeout(() => setHasStream(false), 0);
     };
-  }, [active, onCameraStatus]);
+  }, [active, retryKey]);
 
   // On-device real-person vision detection loop (~15 FPS)
   useEffect(() => {
@@ -109,17 +174,17 @@ export function ARCameraFeed({
     let lastInferMs = 0;
 
     async function startVision() {
-      onVisionStatus?.('loading');
+      onVisionStatusRef.current?.('loading');
       if (!visionRef.current) {
         visionRef.current = new PersonVisionDetector();
       }
       const ok = await visionRef.current.init();
       if (cancelled) return;
       if (!ok) {
-        onVisionStatus?.('unavailable');
+        onVisionStatusRef.current?.('unavailable');
         return;
       }
-      onVisionStatus?.('ready');
+      onVisionStatusRef.current?.('ready');
 
       const loop = (now: number) => {
         if (cancelled) return;
@@ -127,7 +192,7 @@ export function ARCameraFeed({
         if (video && now - lastInferMs >= 65) {
           lastInferMs = now;
           const boxes = visionRef.current?.detectFrame(video, performance.now()) ?? [];
-          onPersonsDetected?.(boxes);
+          onPersonsDetectedRef.current?.(boxes);
         }
         rafId = requestAnimationFrame(loop);
       };
@@ -140,7 +205,7 @@ export function ARCameraFeed({
       cancelled = true;
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [active, hasStream, detectPersons, onPersonsDetected, onVisionStatus]);
+  }, [active, hasStream, detectPersons]);
 
   useEffect(() => {
     return () => {
@@ -149,7 +214,7 @@ export function ARCameraFeed({
     };
   }, []);
 
-  // Lighting estimation + optional QR calibration scan loop
+  // Ambient light estimation + optional QR calibration loop
   useEffect(() => {
     if (!active || !hasStream) return;
 
@@ -163,7 +228,7 @@ export function ARCameraFeed({
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
 
-      if (onLightEstimate) {
+      if (onLightEstimateRef.current) {
         canvas.width = 32;
         canvas.height = 18;
         ctx.drawImage(video, 0, 0, 32, 18);
@@ -184,10 +249,10 @@ export function ARCameraFeed({
         const intensity = Number((0.45 + luminance * 1.15).toFixed(2));
         const toHex = (n: number) =>
           Math.max(90, Math.min(255, n)).toString(16).padStart(2, '0');
-        onLightEstimate(`#${toHex(rAvg)}${toHex(gAvg)}${toHex(bAvg)}`, intensity);
+        onLightEstimateRef.current(`#${toHex(rAvg)}${toHex(gAvg)}${toHex(bAvg)}`, intensity);
       }
 
-      if (scanCalibrationQr && onQrCalibrated) {
+      if (scanCalibrationQr && onQrCalibratedRef.current) {
         const w = Math.min(540, video.videoWidth);
         const h = Math.round((video.videoHeight / video.videoWidth) * w);
         canvas.width = w;
@@ -205,21 +270,14 @@ export function ARCameraFeed({
               playAreaSizeMeters,
               parsed.roomCode
             );
-            onQrCalibrated(calibration);
+            onQrCalibratedRef.current(calibration);
           }
         }
       }
     }, scanCalibrationQr ? 220 : 1200);
 
     return () => window.clearInterval(timer);
-  }, [
-    active,
-    hasStream,
-    scanCalibrationQr,
-    playAreaSizeMeters,
-    onLightEstimate,
-    onQrCalibrated,
-  ]);
+  }, [active, hasStream, scanCalibrationQr, playAreaSizeMeters]);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-black">
@@ -228,6 +286,9 @@ export function ARCameraFeed({
         playsInline
         muted
         autoPlay
+        onLoadedMetadata={() => {
+          videoRef.current?.play().catch(() => {});
+        }}
         className={`h-full w-full object-cover transition-opacity duration-200 ${
           active && hasStream ? 'opacity-100' : 'opacity-0'
         }`}

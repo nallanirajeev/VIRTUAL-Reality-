@@ -184,9 +184,11 @@ export function ARBattleCanvas(props: ARBattleCanvasProps) {
       <Canvas
         shadows={props.highQualityGraphics}
         dpr={props.highQualityGraphics ? [1, 2] : 1}
+        style={{ background: 'transparent' }}
         gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
         camera={{ fov: 64, near: 0.08, far: 400 }}
         onCreated={({ gl }) => {
+          gl.setClearColor(0x000000, 0);
           gl.xr.enabled = true;
           gl.xr.setReferenceSpaceType('local-floor');
           xrManagerRef.current = gl.xr;

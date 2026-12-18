@@ -57,6 +57,7 @@ export default function GameMatchPage({
 
   const [readyToPlay, setReadyToPlay] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraRetryKey, setCameraRetryKey] = useState(0);
   const [cameraNotice, setCameraNotice] = useState<string | null>(null);
   const [highQuality] = useState(() =>
     typeof window !== 'undefined'
@@ -407,7 +408,22 @@ export default function GameMatchPage({
     matchId,
   ]);
 
+  const handleCameraStatus = useCallback(
+    (status: 'active' | 'denied' | 'unsupported', reason?: string) => {
+      setCameraNotice(status === 'active' ? null : reason ?? 'Camera unavailable');
+    },
+    []
+  );
+
+  const handleLightEstimate = useCallback((color: string, intensity: number) => {
+    setAmbientColor(color);
+    setAmbientIntensity(intensity);
+  }, []);
+
   async function handleLaunchOutdoorAR() {
+    setReadyToPlay(true);
+    setCameraActive(true);
+
     const orientationCtor = window.DeviceOrientationEvent as
       | { requestPermission?: () => Promise<'granted' | 'denied'> }
       | undefined;
@@ -418,9 +434,6 @@ export default function GameMatchPage({
         // Fallback touch look remains active
       }
     }
-
-    setReadyToPlay(true);
-    setCameraActive(true);
 
     await fetch(`/api/matches/${matchId}/pose`, {
       method: 'POST',
@@ -706,16 +719,12 @@ export default function GameMatchPage({
       {/* Live Rear Camera + Real-Time MediaPipe Person Vision */}
       <ARCameraFeed
         active={cameraActive}
+        retryKey={cameraRetryKey}
         detectPersons={readyToPlay && !paused && snapshot.status !== 'completed'}
         scanCalibrationQr={false}
         playAreaSizeMeters={snapshot.settings.playAreaSizeMeters}
-        onCameraStatus={(_status, reason) => {
-          setCameraNotice(reason ?? null);
-        }}
-        onLightEstimate={(color, intensity) => {
-          setAmbientColor(color);
-          setAmbientIntensity(intensity);
-        }}
+        onCameraStatus={handleCameraStatus}
+        onLightEstimate={handleLightEstimate}
         onPersonsDetected={setDetectedPersons}
         onVisionStatus={setVisionStatus}
       />
@@ -774,8 +783,15 @@ export default function GameMatchPage({
       ) : (
         <>
           {cameraNotice ? (
-            <div className="fixed left-1/2 top-24 z-30 -translate-x-1/2 rounded-full border border-amber-500/50 bg-slate-950/90 px-4 py-1 text-xs text-amber-200">
-              {cameraNotice}
+            <div className="fixed left-1/2 top-24 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-amber-500/60 bg-slate-950/95 px-4 py-1.5 text-xs text-amber-200 shadow-lg">
+              <span>{cameraNotice}</span>
+              <button
+                type="button"
+                onClick={() => setCameraRetryKey((k) => k + 1)}
+                className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-bold text-slate-950"
+              >
+                Retry Camera
+              </button>
             </div>
           ) : null}
 
