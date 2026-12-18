@@ -139,17 +139,18 @@ export function resolveRealWorldTargetLock(params: {
   myHeadingDeg: number;
   players: ReadonlyArray<MatchPlayerState>;
   detectedPersons: ReadonlyArray<DetectedPersonBox>;
+  visionReady?: boolean;
   maxRangeMeters: number;
   cameraHfovDeg?: number;
 }): ResolvedTargetLock | null {
   const hfov = params.cameraHfovDeg ?? 64;
 
-  // Find the detected person closest to the center crosshair
+  // Require crosshair center (0.5, 0.5) to actually intersect/near a real detected person
   const centerPerson = [...params.detectedPersons]
     .filter((b) => {
-      const horizOk = Math.abs(b.centerXNorm - 0.5) <= 0.28;
-      const vertOk = b.yNorm <= 0.72 && b.yNorm + b.heightNorm >= 0.28;
-      return horizOk && vertOk;
+      const horizInside = b.xNorm - 0.04 <= 0.5 && b.xNorm + b.widthNorm + 0.04 >= 0.5;
+      const vertInside = b.yNorm - 0.04 <= 0.5 && b.yNorm + b.heightNorm + 0.04 >= 0.5;
+      return horizInside && vertInside;
     })
     .sort(
       (a, b) =>
@@ -209,7 +210,7 @@ export function resolveRealWorldTargetLock(params: {
 
   if (candidates.length === 0) return null;
 
-  // 1) Vision Person Box detected in crosshair -> pair with closest bearing / proximity opponent
+  // 1) Vision Person Box detected directly in crosshair -> lock onto matching real opponent
   if (centerPerson) {
     const personOffsetDeg = (centerPerson.centerXNorm - 0.5) * hfov;
     const bearingMatched = [...candidates].sort(
@@ -220,8 +221,6 @@ export function resolveRealWorldTargetLock(params: {
 
     if (bearingMatched) {
       const angularErr = Math.abs(bearingMatched.angleDeltaDeg - personOffsetDeg);
-      // Friends outdoors within 25m often have 5-12m GPS drift or indoor magnetometer offset;
-      // if vision sees a person directly in the crosshair, allow lock cleanly
       if (angularErr <= 70 || bearingMatched.distanceMeters <= 25 || candidates.length === 1) {
         return {
           ...bearingMatched,
@@ -235,12 +234,15 @@ export function resolveRealWorldTargetLock(params: {
     }
   }
 
-  // 2) Compass + GPS / Close-range fallback when person bounding box is distant or loading
+  // When Vision AI is active and sees NO person in the camera crosshair, NEVER turn FIRE red
+  // over an empty wall due to GPS drift.
+  if (params.visionReady) {
+    return null;
+  }
+
+  // 2) Only if Vision AI failed/unavailable on device: tight ±14° compass bearing fallback
   const compassMatched = candidates
-    .filter((c) => {
-      const coneDeg = c.distanceMeters <= 16 ? 42 : 26;
-      return Math.abs(c.angleDeltaDeg) <= coneDeg;
-    })
+    .filter((c) => Math.abs(c.angleDeltaDeg) <= 14)
     .sort((a, b) => Math.abs(a.angleDeltaDeg) - Math.abs(b.angleDeltaDeg))[0];
 
   if (!compassMatched) return null;

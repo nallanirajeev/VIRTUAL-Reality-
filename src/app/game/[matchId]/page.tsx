@@ -120,6 +120,11 @@ export default function GameMatchPage({
         return;
       }
       const snap = data as MatchStateSnapshot;
+      if (snap.status === 'aborted') {
+        setCameraActive(false);
+        router.push(snap.roomCode ? `/lobby/${snap.roomCode}` : '/dashboard');
+        return;
+      }
       setSnapshot(snap);
       setServerClockOffsetMs(snap.serverTimeMs - Date.now());
       if (currentUserId) {
@@ -146,7 +151,7 @@ export default function GameMatchPage({
     } finally {
       setLoading(false);
     }
-  }, [matchId, currentUserId]);
+  }, [matchId, currentUserId, router]);
 
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
@@ -452,7 +457,7 @@ export default function GameMatchPage({
   const me = snapshot?.players.find((p) => p.userId === currentUserId) ?? null;
 
   const targetLock = useMemo(() => {
-    if (!snapshot || !me) return null;
+    if (!snapshot || !me || !me.isAlive) return null;
     return resolveRealWorldTargetLock({
       myUserId: me.userId,
       myTeamNumber: me.teamNumber,
@@ -464,9 +469,20 @@ export default function GameMatchPage({
       myHeadingDeg: headingDeg,
       players: snapshot.players,
       detectedPersons,
+      visionReady: visionStatus === 'ready',
       maxRangeMeters: DEFAULT_WEAPON.maxRangeMeters,
     });
-  }, [snapshot, me, myLat, myLng, localArenaPos.x, localArenaPos.z, headingDeg, detectedPersons]);
+  }, [
+    snapshot,
+    me,
+    myLat,
+    myLng,
+    localArenaPos.x,
+    localArenaPos.z,
+    headingDeg,
+    detectedPersons,
+    visionStatus,
+  ]);
 
   async function handleFire() {
     if (!snapshot || !currentUserId) return;
@@ -618,31 +634,22 @@ export default function GameMatchPage({
     }
   }
 
-  async function handleReturnToLobby() {
+  async function handleHostRematch() {
+    if (!snapshot?.roomId) return;
     setCameraActive(false);
     await webxrSession?.end().catch(() => {});
-    if (snapshot?.roomCode) {
-      router.push(`/lobby/${snapshot.roomCode}`);
-    } else {
-      router.push('/lobby');
+    const res = await fetch('/api/rooms/rematch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: snapshot.roomId }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      setCombatNotice(d.error ?? 'Only the host can trigger a rematch.');
+      window.setTimeout(() => setCombatNotice(null), 1800);
+      return;
     }
-  }
-
-  async function handlePlayAgain() {
-    setCameraActive(false);
-    await webxrSession?.end().catch(() => {});
-    if (snapshot?.roomId) {
-      const res = await fetch('/api/rooms/rematch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomId: snapshot.roomId }),
-      }).catch(() => null);
-      if (res?.ok && snapshot.roomCode) {
-        router.push(`/lobby/${snapshot.roomCode}`);
-        return;
-      }
-    }
-    router.push(`/create-room?mode=${snapshot?.gameMode ?? 'SOLO'}`);
+    router.push(`/lobby/${d.roomCode ?? snapshot.roomCode}`);
   }
 
   async function handleExitMatch() {
@@ -714,13 +721,22 @@ export default function GameMatchPage({
     );
   }
 
+  const isHost = Boolean(snapshot && currentUserId && snapshot.hostId === currentUserId);
+  const effectiveCameraActive =
+    cameraActive && readyToPlay && me.isAlive && snapshot.status !== 'completed';
+
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#050814]">
       {/* Live Rear Camera + Real-Time MediaPipe Person Vision */}
       <ARCameraFeed
-        active={cameraActive}
+        active={effectiveCameraActive}
         retryKey={cameraRetryKey}
-        detectPersons={readyToPlay && !paused && snapshot.status !== 'completed'}
+        detectPersons={
+          readyToPlay &&
+          !paused &&
+          me.isAlive &&
+          snapshot.status !== 'completed'
+        }
         scanCalibrationQr={false}
         playAreaSizeMeters={snapshot.settings.playAreaSizeMeters}
         onCameraStatus={handleCameraStatus}
@@ -730,7 +746,7 @@ export default function GameMatchPage({
       />
 
       {/* Pre-flight Outdoor Camera + GPS + Safety Gate */}
-      {!readyToPlay ? (
+      {!readyToPlay && me.isAlive ? (
         <div className="relative z-30 flex min-h-screen items-center justify-center p-4">
           <GlassCard glowColor="cyan" className="max-w-lg space-y-4">
             <div className="flex items-center gap-2 text-cyan-300">
@@ -780,7 +796,7 @@ export default function GameMatchPage({
             </ActionButton>
           </GlassCard>
         </div>
-      ) : (
+      ) : me.isAlive ? (
         <>
           {cameraNotice ? (
             <div className="fixed left-1/2 top-24 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-amber-500/60 bg-slate-950/95 px-4 py-1.5 text-xs text-amber-200 shadow-lg">
@@ -853,9 +869,56 @@ export default function GameMatchPage({
             onExit={handleExitMatch}
           />
         </>
-      )}
+      ) : null}
 
-      {paused ? (
+      {/* Eliminated Lockout Screen (Cannot re-enter room/game until match completes) */}
+      {!me.isAlive && snapshot.status !== 'completed' ? (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/95 p-4 backdrop-blur-lg">
+          <GlassCard glowColor="rose" className="max-w-md space-y-4 text-center">
+            <ShieldAlert className="mx-auto h-12 w-12 text-rose-400" />
+            <h1 className="text-2xl font-black text-white">YOU WERE ELIMINATED</h1>
+            <p className="text-xs leading-relaxed text-slate-300">
+              You have been knocked out of this match. You cannot re-enter the room or
+              rejoin combat until the active match finishes.
+            </p>
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs">
+              <div>
+                <div className="text-slate-400">Your Eliminations</div>
+                <div className="text-lg font-extrabold text-white">
+                  {me.eliminations}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-400">Damage Dealt</div>
+                <div className="text-lg font-extrabold text-cyan-300">
+                  {me.damageDealt}
+                </div>
+              </div>
+            </div>
+            <div className="space-y-2">
+              {isHost ? (
+                <ActionButton
+                  type="button"
+                  onClick={handleHostRematch}
+                  className="w-full"
+                >
+                  Host Rematch (End & Reopen Room)
+                </ActionButton>
+              ) : null}
+              <ActionButton
+                type="button"
+                variant="secondary"
+                onClick={() => router.push('/dashboard')}
+                className="w-full"
+              >
+                Return to Dashboard
+              </ActionButton>
+            </div>
+          </GlassCard>
+        </div>
+      ) : null}
+
+      {paused && me.isAlive ? (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md">
           <GlassCard className="w-full max-w-sm space-y-4 text-center">
             <h2 className="text-xl font-black text-white">Match Paused</h2>
@@ -870,6 +933,16 @@ export default function GameMatchPage({
               >
                 Resume Match
               </ActionButton>
+              {isHost ? (
+                <ActionButton
+                  type="button"
+                  variant="secondary"
+                  onClick={handleHostRematch}
+                  className="w-full"
+                >
+                  Host Rematch (Reset to Lobby)
+                </ActionButton>
+              ) : null}
               <ActionButton
                 type="button"
                 variant="danger"
@@ -887,8 +960,12 @@ export default function GameMatchPage({
         <MatchResultsOverlay
           snapshot={snapshot}
           currentUserId={currentUserId ?? ''}
-          onReturnLobby={handleReturnToLobby}
-          onPlayAgain={handlePlayAgain}
+          isHost={isHost}
+          onReturnDashboard={() => {
+            setCameraActive(false);
+            router.push('/dashboard');
+          }}
+          onHostRematch={handleHostRematch}
         />
       ) : null}
     </main>

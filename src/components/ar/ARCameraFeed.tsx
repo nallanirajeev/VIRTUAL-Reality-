@@ -186,13 +186,29 @@ export function ARCameraFeed({
       }
       onVisionStatusRef.current?.('ready');
 
+      let consecutiveNonEmpty = 0;
+      let consecutiveEmpty = 0;
+
       const loop = (now: number) => {
         if (cancelled) return;
         const video = videoRef.current;
         if (video && now - lastInferMs >= 65) {
           lastInferMs = now;
           const boxes = visionRef.current?.detectFrame(video, performance.now()) ?? [];
-          onPersonsDetectedRef.current?.(boxes);
+          if (boxes.length > 0) {
+            consecutiveNonEmpty += 1;
+            consecutiveEmpty = 0;
+            // Require 2 consecutive detections so 1-frame wall shadows never trigger false red lock
+            if (consecutiveNonEmpty >= 2) {
+              onPersonsDetectedRef.current?.(boxes);
+            }
+          } else {
+            consecutiveEmpty += 1;
+            consecutiveNonEmpty = 0;
+            if (consecutiveEmpty >= 2) {
+              onPersonsDetectedRef.current?.([]);
+            }
+          }
         }
         rafId = requestAnimationFrame(loop);
       };

@@ -58,6 +58,7 @@ export default function LobbyPage({
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [eliminatedLockMsg, setEliminatedLockMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadRoomState = useCallback(async () => {
@@ -67,10 +68,19 @@ export default function LobbyPage({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.code === 'ELIMINATED_LOCKED_OUT') {
+          setEliminatedLockMsg(
+            data.error ??
+              'You were eliminated in this match. You cannot enter the room until the match completes.'
+          );
+          setError(null);
+          return;
+        }
         setError(data.error ?? 'Failed to load lobby.');
         return;
       }
 
+      setEliminatedLockMsg(null);
       setRoom(data.room);
       setMembers(data.members ?? []);
 
@@ -271,6 +281,32 @@ export default function LobbyPage({
         {loading ? (
           <GlassCard>
             <p className="text-sm text-slate-300">Synchronizing waiting lobby...</p>
+          </GlassCard>
+        ) : null}
+
+        {eliminatedLockMsg ? (
+          <GlassCard glowColor="rose" className="max-w-lg space-y-4">
+            <h2 className="text-xl font-black text-rose-300">
+              Eliminated — Room Locked Until Match Ends
+            </h2>
+            <p className="text-xs leading-relaxed text-slate-300">
+              {eliminatedLockMsg}
+            </p>
+            <div className="flex gap-3">
+              <ActionButton
+                type="button"
+                variant="secondary"
+                onClick={() => void loadRoomState()}
+              >
+                Check Match Status
+              </ActionButton>
+              <ActionButton
+                type="button"
+                onClick={() => router.push('/dashboard')}
+              >
+                Return to Dashboard
+              </ActionButton>
+            </div>
           </GlassCard>
         ) : null}
 

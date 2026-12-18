@@ -27,7 +27,7 @@ export class PersonVisionDetector {
             baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },
             runningMode: 'VIDEO',
             categoryAllowlist: ['person'],
-            scoreThreshold: 0.4,
+            scoreThreshold: 0.54,
             maxResults: 6,
           });
         } catch {
@@ -36,7 +36,7 @@ export class PersonVisionDetector {
             baseOptions: { modelAssetPath: MODEL_URL, delegate: 'CPU' },
             runningMode: 'VIDEO',
             categoryAllowlist: ['person'],
-            scoreThreshold: 0.4,
+            scoreThreshold: 0.54,
             maxResults: 6,
           });
         }
@@ -88,9 +88,14 @@ export class PersonVisionDetector {
 
       const xNorm = Math.max(0, Math.min(1, xScreen / cw));
       const yNorm = Math.max(0, Math.min(1, yScreen / ch));
-      const widthNorm = Math.max(0.02, Math.min(1 - xNorm, wScreen / cw));
-      const heightNorm = Math.max(0.04, Math.min(1 - yNorm, hScreen / ch));
+      const widthNorm = Math.max(0, Math.min(1 - xNorm, wScreen / cw));
+      const heightNorm = Math.max(0, Math.min(1 - yNorm, hScreen / ch));
       const score = det.categories?.[0]?.score ?? 0.5;
+
+      // Reject tiny spurious edge artifacts that cause false red target locks
+      if (widthNorm < 0.045 || heightNorm < 0.09) {
+        return;
+      }
 
       boxes.push({
         id: `person-${idx}`,

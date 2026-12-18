@@ -453,7 +453,34 @@ describe('Rooms, QR Invites, Authorization & Combat API Integration', () => {
     expect(tickJson.skipped).toBe(false);
     expect(Number(friendPlayer.hp)).toBeLessThan(75);
 
-    // 12. Host rematch resets completed/in-game room back to waiting
+    // 12. Eliminated player cannot re-enter room while match is active (403 ELIMINATED_LOCKED_OUT)
+    friendPlayer.hp = 0;
+    friendPlayer.is_alive = false;
+    currentUserMock = { id: '22222222-2222-4222-8222-222222222222' };
+    const eliminatedRejoinRes = await joinRoom(
+      new NextRequest('http://localhost/api/rooms/join', {
+        method: 'POST',
+        body: JSON.stringify({
+          roomCode: created.room.roomCode,
+          password: 'CorrectPassword123',
+        }),
+      })
+    );
+    expect(eliminatedRejoinRes.status).toBe(403);
+    const elimJson = await eliminatedRejoinRes.json();
+    expect(elimJson.code).toBe('ELIMINATED_LOCKED_OUT');
+
+    // 13. Non-host cannot trigger rematch (403)
+    const nonHostRematchRes = await rematchRoom(
+      new NextRequest('http://localhost/api/rooms/rematch', {
+        method: 'POST',
+        body: JSON.stringify({ roomId: created.room.id }),
+      })
+    );
+    expect(nonHostRematchRes.status).toBe(403);
+
+    // 14. Host rematch mid-match aborts active match and resets room back to waiting
+    currentUserMock = { id: '11111111-1111-4111-8111-111111111111' };
     const rematchRes = await rematchRoom(
       new NextRequest('http://localhost/api/rooms/rematch', {
         method: 'POST',
@@ -464,5 +491,6 @@ describe('Rooms, QR Invites, Authorization & Combat API Integration', () => {
     const rematchJson = await rematchRes.json();
     expect(rematchJson.ok).toBe(true);
     expect(mockState.db.rooms[0]?.status).toBe('waiting');
+    expect(matchRow.status).toBe('aborted');
   });
 });

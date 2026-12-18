@@ -251,7 +251,7 @@ export async function getMatchSnapshot(
 
   const { data: roomRow } = await admin
     .from('rooms')
-    .select('room_code')
+    .select('room_code, host_id')
     .eq('id', match.room_id)
     .maybeSingle();
 
@@ -259,6 +259,7 @@ export async function getMatchSnapshot(
     id: String(match.id),
     roomId: String(match.room_id),
     roomCode: String(roomRow?.room_code ?? ''),
+    hostId: String(roomRow?.host_id ?? ''),
     gameMode: match.game_mode as GameModeId,
     status: match.status as MatchStateSnapshot['status'],
     settings: match.settings as CustomModeSettings,
@@ -307,13 +308,12 @@ export async function processAuthoritativeFire(input: {
     throw new MatchServiceError('Match not found.', 404, 'MATCH_NOT_FOUND');
   }
   if (match.status === 'calibrating') {
-    throw new MatchServiceError(
-      'Arena calibration in progress. Combat activates once calibrated.',
-      409,
-      'MATCH_CALIBRATING'
-    );
-  }
-  if (match.status !== 'active') {
+    await admin
+      .from('matches')
+      .update({ status: 'active' })
+      .eq('id', input.matchId)
+      .eq('status', 'calibrating');
+  } else if (match.status !== 'active') {
     throw new MatchServiceError('Match is no longer active.', 409, 'MATCH_NOT_ACTIVE');
   }
 

@@ -162,6 +162,7 @@ export interface MatchStateSnapshot {
   id: string;
   roomId: string;
   roomCode: string;
+  hostId: string;
   gameMode: GameModeId;
   status: MatchStatus;
   settings: CustomModeSettings;

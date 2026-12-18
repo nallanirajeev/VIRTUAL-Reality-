@@ -409,6 +409,35 @@ export async function validateInvitationTokenPreview(signedToken: string) {
   };
 }
 
+async function assertNotEliminatedInActiveMatch(roomId: string, userId: string) {
+  const admin = getSupabaseAdminClient();
+  const { data: activeMatch } = await admin
+    .from('matches')
+    .select('id, status')
+    .eq('room_id', roomId)
+    .in('status', ['calibrating', 'active'])
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!activeMatch) return;
+
+  const { data: mp } = await admin
+    .from('match_players')
+    .select('is_alive')
+    .eq('match_id', activeMatch.id)
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (mp && !mp.is_alive) {
+    throw new RoomServiceError(
+      'You were eliminated in this match. You cannot enter the room until the match completes.',
+      403,
+      'ELIMINATED_LOCKED_OUT'
+    );
+  }
+}
+
 export async function joinPrivateRoom(input: {
   userId: string;
   roomCode?: string;
@@ -492,6 +521,9 @@ export async function joinPrivateRoom(input: {
   if (existingMember) {
     if (room.status === 'expired' || room.status === 'closed') {
       throw new RoomServiceError('This room is closed.', 410, 'ROOM_CLOSED');
+    }
+    if (room.status === 'in_game') {
+      await assertNotEliminatedInActiveMatch(roomId, input.userId);
     }
     await admin
       .from('room_members')
@@ -687,6 +719,10 @@ export async function getRoomLobbyState(roomCode: string, requesterId: string) {
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
+
+  if (activeMatch) {
+    await assertNotEliminatedInActiveMatch(String(room.id), requesterId);
+  }
 
   const { data: activeInvite } = await admin
     .from('invitations')

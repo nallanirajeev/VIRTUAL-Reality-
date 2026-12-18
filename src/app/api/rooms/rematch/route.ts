@@ -36,27 +36,35 @@ export async function POST(req: NextRequest) {
     }
     if (room.host_id !== user.id) {
       return NextResponse.json(
-        { error: 'Only the room host can reopen the lobby for a rematch.' },
+        { error: 'Only the room host can start or trigger a rematch.' },
         { status: 403 }
       );
     }
 
-    if (room.status === 'completed' || room.status === 'in_game') {
-      const nextExpires = new Date(
-        Date.now() + ROOM_TTL_HOURS * 60 * 60 * 1000
-      ).toISOString();
+    // Abort any still-running match when host triggers rematch mid-game
+    await admin
+      .from('matches')
+      .update({
+        status: 'aborted',
+        ended_at: new Date().toISOString(),
+      })
+      .eq('room_id', room.id)
+      .in('status', ['calibrating', 'active']);
 
-      await admin
-        .from('rooms')
-        .update({ status: 'waiting', expires_at: nextExpires })
-        .eq('id', room.id);
+    const nextExpires = new Date(
+      Date.now() + ROOM_TTL_HOURS * 60 * 60 * 1000
+    ).toISOString();
 
-      await admin
-        .from('room_members')
-        .update({ is_ready: false })
-        .eq('room_id', room.id)
-        .neq('user_id', room.host_id);
-    }
+    await admin
+      .from('rooms')
+      .update({ status: 'waiting', expires_at: nextExpires })
+      .eq('id', room.id);
+
+    await admin
+      .from('room_members')
+      .update({ is_ready: false })
+      .eq('room_id', room.id)
+      .neq('user_id', room.host_id);
 
     return NextResponse.json({
       ok: true,

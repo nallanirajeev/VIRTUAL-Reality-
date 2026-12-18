@@ -152,5 +152,22 @@ describe('Real-World GPS Geometry, Finite Map Zones & Camera Person Target Lock'
     expect(lock?.player.userId).toBe('u-enemy');
     expect(lock?.lockSource).toBe('vision-and-compass');
     expect(lock?.visionBox?.id).toBe('person-0');
+
+    // When Vision AI is active and sees NO person in frame, lock MUST be null (no false red button!)
+    const emptyFrameLock = resolveRealWorldTargetLock({
+      myUserId: me.userId,
+      myTeamNumber: me.teamNumber,
+      isTeamMode: true,
+      friendlyFire: false,
+      myLat,
+      myLng,
+      myLocalPos: { x: 0, z: 0 },
+      myHeadingDeg: 44,
+      players: [me, ally, enemy],
+      detectedPersons: [],
+      visionReady: true,
+      maxRangeMeters: 120,
+    });
+    expect(emptyFrameLock).toBeNull();
   });
 });

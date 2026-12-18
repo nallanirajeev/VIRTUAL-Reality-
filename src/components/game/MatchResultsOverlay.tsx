@@ -8,15 +8,17 @@ import type { MatchStateSnapshot } from '@/types/game';
 interface MatchResultsOverlayProps {
   snapshot: MatchStateSnapshot;
   currentUserId: string;
-  onReturnLobby: () => void;
-  onPlayAgain: () => void;
+  isHost: boolean;
+  onReturnDashboard: () => void;
+  onHostRematch: () => void;
 }
 
 export function MatchResultsOverlay({
   snapshot,
   currentUserId,
-  onReturnLobby,
-  onPlayAgain,
+  isHost,
+  onReturnDashboard,
+  onHostRematch,
 }: MatchResultsOverlayProps) {
   const isTeamMode = snapshot.settings.teamSize > 1;
   const winnerPlayer = snapshot.players.find(
@@ -128,19 +130,25 @@ export function MatchResultsOverlay({
             <ActionButton
               type="button"
               variant="secondary"
-              onClick={onReturnLobby}
+              onClick={onReturnDashboard}
               className="flex-1"
             >
-              Return to Room Lobby
+              Return to Dashboard
             </ActionButton>
-            <ActionButton
-              type="button"
-              onClick={onPlayAgain}
-              className="flex-1"
-            >
-              <RotateCcw className="h-4 w-4" />
-              Play Again
-            </ActionButton>
+            {isHost ? (
+              <ActionButton
+                type="button"
+                onClick={onHostRematch}
+                className="flex-1"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Host Rematch (Reopen Room)
+              </ActionButton>
+            ) : (
+              <div className="flex flex-1 items-center justify-center rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-3 text-xs text-slate-400">
+                Only the host can start a rematch
+              </div>
+            )}
           </div>
         </GlassCard>
       </div>
