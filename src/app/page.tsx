@@ -63,9 +63,10 @@ export default function HomePage() {
             </h2>
 
             <p className="max-w-2xl text-base leading-relaxed text-slate-300 sm:text-lg">
-              Create password-protected private rooms, invite friends instantly via
-              expiring QR codes, calibrate a shared stationary AR arena, and battle with
-              100% virtual energy weapons, animated 3D avatars, and shrinking safe zones.
+              Create password-protected private rooms, pick an outdoor play area on a
+              real map, invite nearby friends via expiring QR codes, and aim directly
+              through your live smartphone camera to fire 100% virtual energy bolts at
+              real-world opponents.
             </p>
 
             <div className="flex flex-wrap gap-3 pt-2">
@@ -88,16 +89,16 @@ export default function HomePage() {
             <div className="grid grid-cols-1 gap-3 pt-4 sm:grid-cols-3">
               <div className="glass-panel rounded-2xl p-4">
                 <Camera className="mb-2 h-5 w-5 text-cyan-400" />
-                <div className="text-sm font-bold text-white">Live Camera AR</div>
+                <div className="text-sm font-bold text-white">Camera Person Lock</div>
                 <p className="mt-1 text-xs text-slate-400">
-                  WebXR + getUserMedia rear camera with Three.js lighting & floor shadows.
+                  On-device vision AI & compass/GPS lock onto real friends in your camera view.
                 </p>
               </div>
               <div className="glass-panel rounded-2xl p-4">
                 <Users className="mb-2 h-5 w-5 text-purple-400" />
-                <div className="text-sm font-bold text-white">Shared Origin Sync</div>
+                <div className="text-sm font-bold text-white">Real Map Safe Zones</div>
                 <p className="mt-1 text-xs text-slate-400">
-                  QR marker & floor-plane calibration align all friends onto one arena grid.
+                  Bounded outdoor safe zones on live street/satellite maps that end cleanly.
                 </p>
               </div>
               <div className="glass-panel rounded-2xl p-4">

@@ -12,15 +12,14 @@ interface SafeZoneBoundary3DProps {
 
 export function SafeZoneBoundary3D({
   zoneState,
-  playAreaSizeMeters,
 }: SafeZoneBoundary3DProps) {
   const wallMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
 
   useFrame((state) => {
     if (wallMatRef.current) {
-      const pulse = 0.15 + Math.sin(state.clock.elapsedTime * 3.0) * 0.05;
+      const pulse = 0.14 + Math.sin(state.clock.elapsedTime * 2.8) * 0.04;
       wallMatRef.current.opacity =
-        zoneState.phase === 'shrinking' ? pulse + 0.09 : pulse;
+        zoneState.phase === 'shrinking' ? pulse + 0.08 : pulse;
     }
   });
 
@@ -29,34 +28,16 @@ export function SafeZoneBoundary3D({
 
   return (
     <group>
-      {/* Stationary Safe Play Area Grid (anchored to calibrated ArenaRoot) */}
-      <gridHelper
-        args={[playAreaSizeMeters, Math.round(playAreaSizeMeters), '#334155', '#1e293b']}
-        position={[0, 0.005, 0]}
-      />
-
-      {/* Stationary Arena Perimeter Outline */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
-        <ringGeometry
-          args={[
-            playAreaSizeMeters * 0.495,
-            playAreaSizeMeters * 0.505,
-            4,
-          ]}
-        />
-        <meshBasicMaterial color="#64748b" transparent opacity={0.35} side={THREE.DoubleSide} />
-      </mesh>
-
-      {/* Active Safe Zone Translucent Energy Cylinder */}
+      {/* Active Safe Zone Tall Translucent Horizon Barrier */}
       <mesh
-        position={[zoneState.currentCenter.x, 1.8, zoneState.currentCenter.z]}
+        position={[zoneState.currentCenter.x, 7, zoneState.currentCenter.z]}
       >
         <cylinderGeometry
           args={[
             zoneState.currentRadiusMeters,
             zoneState.currentRadiusMeters,
-            3.6,
-            64,
+            16,
+            72,
             1,
             true,
           ]}
@@ -65,44 +46,44 @@ export function SafeZoneBoundary3D({
           ref={wallMatRef}
           color={wallColor}
           transparent
-          opacity={0.16}
+          opacity={0.14}
           side={THREE.DoubleSide}
           depthWrite={false}
         />
       </mesh>
 
-      {/* Active Safe Zone Floor Ring */}
+      {/* Active Safe Zone Ground Ring */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[zoneState.currentCenter.x, 0.025, zoneState.currentCenter.z]}
+        position={[zoneState.currentCenter.x, 0.05, zoneState.currentCenter.z]}
       >
         <ringGeometry
           args={[
-            Math.max(0.1, zoneState.currentRadiusMeters - 0.08),
+            Math.max(0.5, zoneState.currentRadiusMeters - 0.35),
             zoneState.currentRadiusMeters,
-            64,
+            72,
           ]}
         />
-        <meshBasicMaterial color={wallColor} side={THREE.DoubleSide} />
+        <meshBasicMaterial color={wallColor} transparent opacity={0.75} side={THREE.DoubleSide} />
       </mesh>
 
-      {/* Next Shrink Target Ring (visible before final stage) */}
+      {/* Next Shrink Target Ring */}
       {zoneState.phase !== 'final' ? (
         <mesh
           rotation={[-Math.PI / 2, 0, 0]}
-          position={[zoneState.nextCenter.x, 0.02, zoneState.nextCenter.z]}
+          position={[zoneState.nextCenter.x, 0.04, zoneState.nextCenter.z]}
         >
           <ringGeometry
             args={[
-              Math.max(0.1, zoneState.nextRadiusMeters - 0.06),
+              Math.max(0.5, zoneState.nextRadiusMeters - 0.25),
               zoneState.nextRadiusMeters,
-              48,
+              56,
             ]}
           />
           <meshBasicMaterial
             color="#f8fafc"
             transparent
-            opacity={0.55}
+            opacity={0.45}
             side={THREE.DoubleSide}
           />
         </mesh>

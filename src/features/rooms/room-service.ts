@@ -41,6 +41,15 @@ function mapRoomSummary(row: Record<string, unknown>): RoomSummary {
     settings: row.settings as CustomModeSettings,
     playAreaWidth: Number(row.play_area_width),
     playAreaDepth: Number(row.play_area_depth),
+    arenaCenterLat:
+      row.arena_center_lat !== null && row.arena_center_lat !== undefined
+        ? Number(row.arena_center_lat)
+        : null,
+    arenaCenterLng:
+      row.arena_center_lng !== null && row.arena_center_lng !== undefined
+        ? Number(row.arena_center_lng)
+        : null,
+    arenaRadiusMeters: Number(row.arena_radius_meters ?? 80),
     expiresAt: String(row.expires_at),
     createdAt: String(row.created_at),
   };
@@ -71,6 +80,10 @@ export async function createPrivateRoom(input: {
   gameMode: GameModeId;
   password: string;
   requiresPasswordOnQr: boolean;
+  arenaCenterLat?: number;
+  arenaCenterLng?: number;
+  arenaRadiusMeters?: number;
+  zoneShrinkIntervalSeconds?: number;
   customSettings?: Partial<CustomModeSettings>;
 }) {
   const admin = getSupabaseAdminClient();
@@ -81,7 +94,18 @@ export async function createPrivateRoom(input: {
   // Proactively expire stale rooms before allocating a new code
   await admin.rpc('cleanup_expired_rooms');
 
-  const settings = resolveModeSettings(input.gameMode, input.customSettings);
+  const resolvedRadius =
+    input.arenaRadiusMeters ?? input.customSettings?.arenaRadiusMeters ?? 80;
+  const settings = resolveModeSettings(input.gameMode, {
+    ...input.customSettings,
+    arenaCenterLat: input.arenaCenterLat ?? input.customSettings?.arenaCenterLat,
+    arenaCenterLng: input.arenaCenterLng ?? input.customSettings?.arenaCenterLng,
+    arenaRadiusMeters: resolvedRadius,
+    playAreaSizeMeters: resolvedRadius * 2,
+    ...(input.zoneShrinkIntervalSeconds
+      ? { zoneShrinkIntervalSeconds: input.zoneShrinkIntervalSeconds }
+      : {}),
+  });
   const passwordHash = await hashRoomPassword(input.password);
   const expiresAt = new Date(
     Date.now() + ROOM_TTL_HOURS * 60 * 60 * 1000
@@ -101,6 +125,9 @@ export async function createPrivateRoom(input: {
         settings,
         play_area_width: settings.playAreaSizeMeters,
         play_area_depth: settings.playAreaSizeMeters,
+        arena_center_lat: settings.arenaCenterLat ?? null,
+        arena_center_lng: settings.arenaCenterLng ?? null,
+        arena_radius_meters: settings.arenaRadiusMeters ?? 80,
         expires_at: expiresAt,
       })
       .select('*')

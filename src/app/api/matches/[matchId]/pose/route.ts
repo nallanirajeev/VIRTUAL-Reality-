@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
+import { geoToLocalMeters } from '@/features/ar-engine/geo';
 import { requireAuthenticatedUser } from '@/lib/supabase/auth-guard';
 import { getSupabaseAdminClient } from '@/lib/supabase/admin';
 import { PoseSyncRequestSchema } from '@/lib/validation/schemas';
@@ -27,7 +28,7 @@ export async function POST(
     const admin = getSupabaseAdminClient();
     const { data: match } = await admin
       .from('matches')
-      .select('id, status, settings, started_at')
+      .select('id, status, settings, started_at, arena_center_lat, arena_center_lng')
       .eq('id', matchId)
       .maybeSingle();
 
@@ -41,10 +42,31 @@ export async function POST(
     const settings = match.settings as CustomModeSettings;
     const half = settings.playAreaSizeMeters / 2;
 
-    // Server clamps player positions inside stationary safe play area
-    const clampedX = Math.max(-half, Math.min(half, parsed.data.x));
-    const clampedY = Math.max(-2, Math.min(4, parsed.data.y));
-    const clampedZ = Math.max(-half, Math.min(half, parsed.data.z));
+    // Convert live GPS lat/lng to canonical Arena-local meters when outdoor geo origin exists
+    let rawX = parsed.data.x;
+    let rawZ = parsed.data.z;
+    if (
+      parsed.data.lat !== undefined &&
+      parsed.data.lng !== undefined &&
+      match.arena_center_lat !== null &&
+      match.arena_center_lat !== undefined &&
+      match.arena_center_lng !== null &&
+      match.arena_center_lng !== undefined
+    ) {
+      const local = geoToLocalMeters(
+        parsed.data.lat,
+        parsed.data.lng,
+        Number(match.arena_center_lat),
+        Number(match.arena_center_lng)
+      );
+      rawX = local.x;
+      rawZ = local.z;
+    }
+
+    // Server clamps player positions inside bounded real-world play area
+    const clampedX = Math.max(-half, Math.min(half, rawX));
+    const clampedY = Math.max(-20, Math.min(20, parsed.data.y));
+    const clampedZ = Math.max(-half, Math.min(half, rawZ));
 
     const updatePayload: Record<string, unknown> = {
       pos_x: clampedX,
@@ -54,6 +76,15 @@ export async function POST(
       last_pose_at: new Date().toISOString(),
       disconnected_at: null,
     };
+
+    if (parsed.data.lat !== undefined) updatePayload.lat = parsed.data.lat;
+    if (parsed.data.lng !== undefined) updatePayload.lng = parsed.data.lng;
+    if (parsed.data.headingDeg !== undefined) {
+      updatePayload.heading_deg = parsed.data.headingDeg;
+    }
+    if (parsed.data.gpsAccuracyM !== undefined) {
+      updatePayload.gps_accuracy_m = parsed.data.gpsAccuracyM;
+    }
 
     if (parsed.data.calibrated !== undefined) {
       updatePayload.calibrated = parsed.data.calibrated;

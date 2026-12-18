@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  DEFAULT_ARENA_RADIUS_METERS,
   DEFAULT_MATCH_DURATION_SECONDS,
   DEFAULT_PLAY_AREA_METERS,
   DEFAULT_SHRINK_INTERVAL_SECONDS,
@@ -30,17 +31,24 @@ export const CustomSettingsSchema = z.object({
   friendlyFire: z.boolean().default(false),
   playAreaSizeMeters: z
     .number()
-    .min(8)
-    .max(32)
+    .min(30)
+    .max(1000)
     .default(DEFAULT_PLAY_AREA_METERS),
   requireCalibration: z.boolean().default(true),
   zoneDamagePerSecond: z.number().int().min(1).max(30).default(6),
+  arenaCenterLat: z.number().finite().min(-90).max(90).optional(),
+  arenaCenterLng: z.number().finite().min(-180).max(180).optional(),
+  arenaRadiusMeters: z.number().finite().min(15).max(500).default(DEFAULT_ARENA_RADIUS_METERS),
 });
 
 export const CreateRoomRequestSchema = z.object({
   gameMode: GameModeSchema,
   password: z.string().trim().min(4).max(64),
   requiresPasswordOnQr: z.boolean().optional().default(true),
+  arenaCenterLat: z.number().finite().min(-90).max(90).optional(),
+  arenaCenterLng: z.number().finite().min(-180).max(180).optional(),
+  arenaRadiusMeters: z.number().finite().min(15).max(500).optional(),
+  zoneShrinkIntervalSeconds: z.number().int().min(30).max(900).optional(),
   customSettings: CustomSettingsSchema.partial().optional(),
 });
 
@@ -81,9 +89,9 @@ export const UpdateProfileSchema = z.object({
 });
 
 export const Vector3Schema = z.object({
-  x: z.number().finite().min(-100).max(100),
-  y: z.number().finite().min(-20).max(20),
-  z: z.number().finite().min(-100).max(100),
+  x: z.number().finite().min(-1200).max(1200),
+  y: z.number().finite().min(-50).max(50),
+  z: z.number().finite().min(-1200).max(1200),
 });
 
 export const FireShotRequestSchema = z.object({
@@ -93,12 +101,17 @@ export const FireShotRequestSchema = z.object({
   direction: Vector3Schema,
   clientHitPoint: Vector3Schema.nullable(),
   weaponId: z.string().trim().min(1).max(40),
+  visionDetected: z.boolean().optional(),
 });
 
 export const PoseSyncRequestSchema = z.object({
-  x: z.number().finite().min(-60).max(60),
-  y: z.number().finite().min(-10).max(10),
-  z: z.number().finite().min(-60).max(60),
+  x: z.number().finite().min(-1200).max(1200),
+  y: z.number().finite().min(-50).max(50),
+  z: z.number().finite().min(-1200).max(1200),
   yaw: z.number().finite().min(-Math.PI * 4).max(Math.PI * 4),
+  lat: z.number().finite().min(-90).max(90).optional(),
+  lng: z.number().finite().min(-180).max(180).optional(),
+  headingDeg: z.number().finite().min(0).max(360).optional(),
+  gpsAccuracyM: z.number().finite().min(0).max(1000).optional(),
   calibrated: z.boolean().optional(),
 });

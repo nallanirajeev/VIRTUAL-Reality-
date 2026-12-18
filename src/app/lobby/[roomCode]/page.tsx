@@ -289,7 +289,7 @@ export default function LobbyPage({
                     {room.gameMode} MODE
                   </span>
                   <span className="rounded-full border border-slate-700 bg-slate-900 px-3 py-0.5 text-xs text-slate-300">
-                    {room.playAreaWidth}m × {room.playAreaDepth}m Stationary Arena
+                    {room.arenaRadiusMeters}m Outdoor Map Zone
                   </span>
                   <span className="rounded-full border border-slate-700 bg-slate-900 px-3 py-0.5 text-xs text-amber-300">
                     Expires {new Date(room.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

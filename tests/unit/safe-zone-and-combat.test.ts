@@ -56,9 +56,9 @@ describe('Shrinking Safe Zone, Hit Validation & Shared AR Coordinates', () => {
     expect(shrinking.phase).toBe('shrinking');
     expect(shrinking.currentRadiusMeters).toBeLessThan(stage1.currentRadiusMeters);
 
-    // Safe containment check
+    // Safe containment check inside 80m outdoor play area
     expect(isPositionInsideSafeZone(0, 0, shrinking)).toBe(true);
-    expect(isPositionInsideSafeZone(15, 0, shrinking)).toBe(false);
+    expect(isPositionInsideSafeZone(95, 0, shrinking)).toBe(false);
   });
 
   it('validates virtual weapon ray-capsule hits and rejects misses/spoofed origins', () => {
@@ -105,6 +105,18 @@ describe('Shrinking Safe Zone, Hit Validation & Shared AR Coordinates', () => {
     });
     expect(spoofedOrigin.isHit).toBe(false);
     expect(spoofedOrigin.reason).toBe('ORIGIN_OUT_OF_ARENA');
+
+    // Outdoor visionDetected confirms hit despite short-range phone GPS drift
+    const visionHit = validateVirtualHit({
+      origin: { x: 0, y: 1.5, z: 0 },
+      direction: { x: 0.25, y: 0, z: -0.96 },
+      targetPosition: { x: 4.2, y: 0, z: -8.5 },
+      maxRangeMeters: 120,
+      hitRadiusMeters: 1.5,
+      playAreaSizeMeters: 160,
+      visionDetected: true,
+    });
+    expect(visionHit.isHit).toBe(true);
   });
 
   it('calibrates shared AR coordinates via QR corners and round-trips arena <-> world space', () => {

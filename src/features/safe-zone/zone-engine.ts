@@ -1,3 +1,4 @@
+import { localMetersToGeo } from '@/features/ar-engine/geo';
 import type { ComputedZoneState, ZoneStageConfig } from '@/types/game';
 
 /**
@@ -25,8 +26,30 @@ export function computeZoneStateAt(
   startedAtMs: number,
   zoneCenter: { x: number; z: number },
   stages: ReadonlyArray<ZoneStageConfig>,
-  playAreaSizeMeters: number
+  playAreaSizeMeters: number,
+  originGeo?: { lat: number; lng: number } | null
 ): ComputedZoneState {
+  const attachGeo = (
+    currentCenter: { x: number; z: number },
+    nextCenter: { x: number; z: number }
+  ) =>
+    originGeo
+      ? {
+          currentCenterGeo: localMetersToGeo(
+            currentCenter.x,
+            currentCenter.z,
+            originGeo.lat,
+            originGeo.lng
+          ),
+          nextCenterGeo: localMetersToGeo(
+            nextCenter.x,
+            nextCenter.z,
+            originGeo.lat,
+            originGeo.lng
+          ),
+        }
+      : {};
+
   const halfExtent = playAreaSizeMeters / 2;
   if (stages.length === 0) {
     return {
@@ -37,6 +60,7 @@ export function computeZoneStateAt(
       currentRadiusMeters: halfExtent,
       nextCenter: { x: 0, z: 0 },
       nextRadiusMeters: halfExtent,
+      ...attachGeo({ x: 0, z: 0 }, { x: 0, z: 0 }),
       secondsUntilNextTransition: 0,
       warningActive: false,
       warningMessage: null,
@@ -75,6 +99,7 @@ export function computeZoneStateAt(
           currentRadiusMeters: radius,
           nextCenter,
           nextRadiusMeters: stage.targetRadiusMeters,
+          ...attachGeo(currentCenter, nextCenter),
           secondsUntilNextTransition: remainingShrink,
           warningActive: true,
           warningMessage: `Safe Zone Stage ${stage.stage} shrinking (${remainingShrink}s remaining)`,
@@ -96,6 +121,7 @@ export function computeZoneStateAt(
         currentRadiusMeters: stage.targetRadiusMeters,
         nextCenter: clampedCenter,
         nextRadiusMeters: stage.targetRadiusMeters,
+        ...attachGeo(clampedCenter, clampedCenter),
         secondsUntilNextTransition: 0,
         warningActive: false,
         warningMessage: null,
@@ -120,6 +146,7 @@ export function computeZoneStateAt(
         currentRadiusMeters: stage.targetRadiusMeters,
         nextCenter,
         nextRadiusMeters: nextStage.targetRadiusMeters,
+        ...attachGeo(currentCenter, nextCenter),
         secondsUntilNextTransition: remainingWait,
         warningActive,
         warningMessage: warningActive
@@ -143,6 +170,7 @@ export function computeZoneStateAt(
     currentRadiusMeters: last.targetRadiusMeters,
     nextCenter: clampedLastCenter,
     nextRadiusMeters: last.targetRadiusMeters,
+    ...attachGeo(clampedLastCenter, clampedLastCenter),
     secondsUntilNextTransition: 0,
     warningActive: false,
     warningMessage: null,

@@ -145,17 +145,21 @@ export function buildZoneStagesForSettings(
 ): ZoneStageConfig[] {
   const stages: ZoneStageConfig[] = [];
   const totalStages = Math.max(2, Math.min(6, settings.zoneStagesCount));
-  const initialRadius = Math.max(3, settings.playAreaSizeMeters * 0.48);
+  const initialRadius = Math.max(
+    15,
+    settings.arenaRadiusMeters ?? settings.playAreaSizeMeters * 0.5
+  );
 
   for (let i = 0; i < totalStages; i++) {
     const stageNumber = i + 1;
-    // Stage 1 starts at full radius; subsequent stages shrink smoothly within play area
-    const ratio = i === 0 ? 1 : Math.max(0.18, 1 - i * (0.72 / (totalStages - 1)));
+    // Stage 1 starts at full outdoor radius; subsequent stages shrink smoothly and halt at min 8m final circle
+    const ratio = i === 0 ? 1 : Math.max(0.2, 1 - i * (0.76 / (totalStages - 1)));
+    const targetRadius = Math.max(8, Number((initialRadius * ratio).toFixed(2)));
     stages.push({
       stage: stageNumber,
-      waitSeconds: i === 0 ? settings.zoneShrinkIntervalSeconds : settings.zoneShrinkIntervalSeconds,
+      waitSeconds: settings.zoneShrinkIntervalSeconds,
       shrinkDurationSeconds: i === 0 ? 0 : DEFAULT_SHRINK_DURATION_SECONDS,
-      targetRadiusMeters: Number((initialRadius * ratio).toFixed(2)),
+      targetRadiusMeters: targetRadius,
       damagePerSecond: settings.zoneDamagePerSecond + i * 3,
     });
   }

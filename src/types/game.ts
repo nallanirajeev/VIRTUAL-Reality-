@@ -34,6 +34,9 @@ export interface CustomModeSettings {
   playAreaSizeMeters: number;
   requireCalibration: boolean;
   zoneDamagePerSecond: number;
+  arenaCenterLat?: number;
+  arenaCenterLng?: number;
+  arenaRadiusMeters?: number;
 }
 
 export interface GameModeDefinition {
@@ -81,6 +84,8 @@ export interface ComputedZoneState {
   currentRadiusMeters: number;
   nextCenter: { x: number; z: number };
   nextRadiusMeters: number;
+  currentCenterGeo?: { lat: number; lng: number };
+  nextCenterGeo?: { lat: number; lng: number };
   secondsUntilNextTransition: number;
   warningActive: boolean;
   warningMessage: string | null;
@@ -98,6 +103,9 @@ export interface RoomSummary {
   settings: CustomModeSettings;
   playAreaWidth: number;
   playAreaDepth: number;
+  arenaCenterLat: number | null;
+  arenaCenterLng: number | null;
+  arenaRadiusMeters: number;
   expiresAt: string;
   createdAt: string;
 }
@@ -141,6 +149,10 @@ export interface MatchPlayerState {
   posY: number;
   posZ: number;
   yaw: number;
+  lat: number | null;
+  lng: number | null;
+  headingDeg: number;
+  gpsAccuracyM: number | null;
   calibrated: boolean;
   disconnectedAt: string | null;
   eliminatedAt: string | null;
@@ -155,6 +167,9 @@ export interface MatchStateSnapshot {
   settings: CustomModeSettings;
   zoneConfig: ZoneStageConfig[];
   zoneCenter: { x: number; z: number };
+  arenaCenterLat: number | null;
+  arenaCenterLng: number | null;
+  arenaRadiusMeters: number;
   startedAt: string;
   endedAt: string | null;
   winnerUserId: string | null;
@@ -230,6 +245,10 @@ export interface RealtimePoseBroadcast {
   z: number;
   yaw: number;
   pitch: number;
+  lat: number | null;
+  lng: number | null;
+  headingDeg: number;
+  gpsAccuracyM: number | null;
   ts: number;
 }
 

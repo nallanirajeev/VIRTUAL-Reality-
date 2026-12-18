@@ -1,4 +1,5 @@
 import { DEFAULT_WEAPON } from '@/constants/game';
+import { localMetersToGeo } from '@/features/ar-engine/geo';
 import { buildZoneStagesForSettings } from '@/features/game-modes/base-mode';
 import { validateVirtualHit } from '@/features/combat/hit-validation';
 import { computeZoneStateAt, isPositionInsideSafeZone } from '@/features/safe-zone/zone-engine';
@@ -91,6 +92,10 @@ export async function startMatchFromRoom(roomId: string, requesterId: string) {
       zone_config: zoneConfig,
       zone_center_x: 0,
       zone_center_z: 0,
+      arena_center_lat: room.arena_center_lat ?? settings.arenaCenterLat ?? null,
+      arena_center_lng: room.arena_center_lng ?? settings.arenaCenterLng ?? null,
+      arena_radius_meters:
+        room.arena_radius_meters ?? settings.arenaRadiusMeters ?? 80,
       started_at: startedAt,
       last_zone_tick_at: startedAt,
     })
@@ -106,9 +111,24 @@ export async function startMatchFromRoom(roomId: string, requesterId: string) {
     );
   }
 
-  const spawnRadius = Math.max(2, settings.playAreaSizeMeters * 0.32);
+  const spawnRadius = Math.min(18, Math.max(4, settings.playAreaSizeMeters * 0.15));
+  const originLat =
+    room.arena_center_lat !== null && room.arena_center_lat !== undefined
+      ? Number(room.arena_center_lat)
+      : null;
+  const originLng =
+    room.arena_center_lng !== null && room.arena_center_lng !== undefined
+      ? Number(room.arena_center_lng)
+      : null;
+
   const playerInserts = members.map((member, index) => {
     const angle = (index / members.length) * Math.PI * 2;
+    const px = Number((Math.cos(angle) * spawnRadius).toFixed(2));
+    const pz = Number((Math.sin(angle) * spawnRadius).toFixed(2));
+    const geo =
+      originLat !== null && originLng !== null
+        ? localMetersToGeo(px, pz, originLat, originLng)
+        : null;
     return {
       match_id: match.id,
       user_id: member.user_id,
@@ -119,10 +139,13 @@ export async function startMatchFromRoom(roomId: string, requesterId: string) {
       max_ammo: DEFAULT_WEAPON.magazineSize,
       is_reloading: false,
       is_alive: true,
-      pos_x: Number((Math.cos(angle) * spawnRadius).toFixed(2)),
+      pos_x: px,
       pos_y: 0,
-      pos_z: Number((Math.sin(angle) * spawnRadius).toFixed(2)),
+      pos_z: pz,
       yaw: Number((angle + Math.PI).toFixed(3)),
+      lat: geo?.lat ?? null,
+      lng: geo?.lng ?? null,
+      heading_deg: 0,
       calibrated: !settings.requireCalibration,
     };
   });
@@ -203,6 +226,15 @@ export async function getMatchSnapshot(
       posY: Number(row.pos_y),
       posZ: Number(row.pos_z),
       yaw: Number(row.yaw),
+      lat:
+        row.lat !== null && row.lat !== undefined ? Number(row.lat) : null,
+      lng:
+        row.lng !== null && row.lng !== undefined ? Number(row.lng) : null,
+      headingDeg: Number(row.heading_deg ?? 0),
+      gpsAccuracyM:
+        row.gps_accuracy_m !== null && row.gps_accuracy_m !== undefined
+          ? Number(row.gps_accuracy_m)
+          : null,
       calibrated: Boolean(row.calibrated),
       disconnectedAt: row.disconnected_at ? String(row.disconnected_at) : null,
       eliminatedAt: row.eliminated_at ? String(row.eliminated_at) : null,
@@ -235,6 +267,15 @@ export async function getMatchSnapshot(
       x: Number(match.zone_center_x),
       z: Number(match.zone_center_z),
     },
+    arenaCenterLat:
+      match.arena_center_lat !== null && match.arena_center_lat !== undefined
+        ? Number(match.arena_center_lat)
+        : null,
+    arenaCenterLng:
+      match.arena_center_lng !== null && match.arena_center_lng !== undefined
+        ? Number(match.arena_center_lng)
+        : null,
+    arenaRadiusMeters: Number(match.arena_radius_meters ?? 80),
     startedAt: String(match.started_at),
     endedAt: match.ended_at ? String(match.ended_at) : null,
     winnerUserId: match.winner_user_id ? String(match.winner_user_id) : null,
@@ -252,6 +293,7 @@ export async function processAuthoritativeFire(input: {
   origin: Vector3Tuple;
   direction: Vector3Tuple;
   clientHitPoint: Vector3Tuple | null;
+  visionDetected?: boolean;
 }) {
   const admin = getSupabaseAdminClient();
 
@@ -299,6 +341,7 @@ export async function processAuthoritativeFire(input: {
         maxRangeMeters: DEFAULT_WEAPON.maxRangeMeters,
         hitRadiusMeters: DEFAULT_WEAPON.hitRadiusMeters,
         playAreaSizeMeters: settings.playAreaSizeMeters,
+        visionDetected: input.visionDetected,
       });
 
       serverHitConfirmed = validation.isHit;
@@ -388,12 +431,24 @@ export async function processAuthoritativeZoneTick(
 
   const settings = match.settings as CustomModeSettings;
   const zoneConfig = match.zone_config as ZoneStageConfig[];
+  const originGeo =
+    match.arena_center_lat !== null &&
+    match.arena_center_lat !== undefined &&
+    match.arena_center_lng !== null &&
+    match.arena_center_lng !== undefined
+      ? {
+          lat: Number(match.arena_center_lat),
+          lng: Number(match.arena_center_lng),
+        }
+      : null;
+
   const zoneState = computeZoneStateAt(
     nowMs,
     new Date(String(match.started_at)).getTime(),
     { x: Number(match.zone_center_x), z: Number(match.zone_center_z) },
     zoneConfig,
-    settings.playAreaSizeMeters
+    settings.playAreaSizeMeters,
+    originGeo
   );
 
   const ticksToApply = Math.min(3, Math.max(1, Math.floor(elapsedSinceLastTickSec)));

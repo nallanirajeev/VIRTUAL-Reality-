@@ -1,8 +1,10 @@
 import type { WeaponDefinition } from '@/types/game';
 
-export const DEFAULT_PLAY_AREA_METERS = 16;
+export const DEFAULT_PLAY_AREA_METERS = 160;
+export const DEFAULT_ARENA_RADIUS_METERS = 80;
 export const DEFAULT_STARTING_HP = 100;
 export const DEFAULT_SHRINK_INTERVAL_SECONDS = 8 * 60; // 8 minutes per prompt spec
+export const FAST_OUTDOOR_SHRINK_INTERVAL_SECONDS = 90; // Optional quick outdoor preset
 export const DEFAULT_SHRINK_DURATION_SECONDS = 45;
 export const DEFAULT_MATCH_DURATION_SECONDS = 24 * 60; // 24 minutes for 3-stage default
 export const ROOM_TTL_HOURS = 6;
@@ -15,9 +17,9 @@ export const DEFAULT_WEAPON: WeaponDefinition = {
   magazineSize: 12,
   fireIntervalMs: 280,
   reloadDurationMs: 1800,
-  maxRangeMeters: 28,
-  projectileSpeedMps: 45,
-  hitRadiusMeters: 0.72,
+  maxRangeMeters: 120,
+  projectileSpeedMps: 65,
+  hitRadiusMeters: 1.5,
   colorHex: '#22d3ee',
 };
 

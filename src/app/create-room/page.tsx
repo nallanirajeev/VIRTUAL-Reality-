@@ -1,19 +1,34 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { KeyRound, Lock, Sliders, Sparkles } from 'lucide-react';
+import { Clock, KeyRound, Lock, Sliders, Sparkles } from 'lucide-react';
 import { AppNavbar } from '@/components/navigation/AppNavbar';
 import { ActionButton, GlassCard } from '@/components/ui/primitives';
-import { listGameModes } from '@/features/game-modes/registry';
-import type { CustomModeSettings, GameModeId } from '@/types/game';
 import {
+  DEFAULT_ARENA_RADIUS_METERS,
   DEFAULT_MATCH_DURATION_SECONDS,
   DEFAULT_PLAY_AREA_METERS,
   DEFAULT_SHRINK_INTERVAL_SECONDS,
   DEFAULT_STARTING_HP,
   DEFAULT_WEAPON,
+  FAST_OUTDOOR_SHRINK_INTERVAL_SECONDS,
 } from '@/constants/game';
+import { listGameModes } from '@/features/game-modes/registry';
+import type { CustomModeSettings, GameModeId } from '@/types/game';
+
+const ArenaMapPicker = dynamic(
+  () => import('@/components/ar/ArenaMapPicker').then((m) => m.ArenaMapPicker),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-64 items-center justify-center rounded-2xl border border-slate-800 bg-slate-950/70 text-xs text-slate-400">
+        Loading real-world interactive map...
+      </div>
+    ),
+  }
+);
 
 function CreateRoomInner() {
   const router = useRouter();
@@ -26,6 +41,13 @@ function CreateRoomInner() {
   );
   const [password, setPassword] = useState('');
   const [requiresPasswordOnQr, setRequiresPasswordOnQr] = useState(true);
+  const [arenaLat, setArenaLat] = useState(37.7749);
+  const [arenaLng, setArenaLng] = useState(-122.4194);
+  const [arenaRadius, setArenaRadius] = useState(DEFAULT_ARENA_RADIUS_METERS);
+  const [shrinkInterval, setShrinkInterval] = useState(
+    FAST_OUTDOOR_SHRINK_INTERVAL_SECONDS
+  );
+
   const [customSettings, setCustomSettings] = useState<CustomModeSettings>({
     maxPlayers: 12,
     teamSize: 2,
@@ -36,8 +58,9 @@ function CreateRoomInner() {
     weaponDamage: DEFAULT_WEAPON.damage,
     friendlyFire: false,
     playAreaSizeMeters: DEFAULT_PLAY_AREA_METERS,
-    requireCalibration: true,
+    requireCalibration: false,
     zoneDamagePerSecond: 6,
+    arenaRadiusMeters: DEFAULT_ARENA_RADIUS_METERS,
   });
 
   const [loading, setLoading] = useState(false);
@@ -56,6 +79,11 @@ function CreateRoomInner() {
 
     setLoading(true);
     try {
+      const effectiveInterval =
+        gameMode === 'CUSTOM'
+          ? customSettings.zoneShrinkIntervalSeconds
+          : shrinkInterval;
+
       const res = await fetch('/api/rooms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -63,7 +91,23 @@ function CreateRoomInner() {
           gameMode,
           password: password.trim(),
           requiresPasswordOnQr,
-          customSettings: gameMode === 'CUSTOM' ? customSettings : undefined,
+          arenaCenterLat: arenaLat,
+          arenaCenterLng: arenaLng,
+          arenaRadiusMeters: arenaRadius,
+          zoneShrinkIntervalSeconds: effectiveInterval,
+          customSettings:
+            gameMode === 'CUSTOM'
+              ? {
+                  ...customSettings,
+                  arenaCenterLat: arenaLat,
+                  arenaCenterLng: arenaLng,
+                  arenaRadiusMeters: arenaRadius,
+                  playAreaSizeMeters: arenaRadius * 2,
+                  requireCalibration: false,
+                }
+              : {
+                  requireCalibration: false,
+                },
         }),
       });
 
@@ -95,11 +139,11 @@ function CreateRoomInner() {
       <main className="mx-auto max-w-4xl space-y-6 px-4 pt-8">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-cyan-400">
-            Private Match Hosting
+            Real-World Outdoor Match Hosting
           </p>
           <h1 className="mt-1 text-3xl font-black text-white">Create Private Room</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Rooms use scrypt-hashed passwords and HMAC-signed expiring QR invitations.
+            Drop your play zone on the real map, pick your battle mode, and share an encrypted QR code with nearby friends.
           </p>
         </div>
 
@@ -139,7 +183,58 @@ function CreateRoomInner() {
               </div>
             </div>
 
-            {gameMode === 'CUSTOM' ? (
+            {/* Real-World Outdoor Map Zone Picker */}
+            <ArenaMapPicker
+              centerLat={arenaLat}
+              centerLng={arenaLng}
+              radiusMeters={arenaRadius}
+              onChangeLocation={(lat, lng) => {
+                setArenaLat(lat);
+                setArenaLng(lng);
+              }}
+              onChangeRadius={setArenaRadius}
+            />
+
+            {gameMode !== 'CUSTOM' ? (
+              <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
+                  <Clock className="h-4 w-4" />
+                  Safe Zone Shrink Interval (3 Bounded Stages)
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShrinkInterval(FAST_OUTDOOR_SHRINK_INTERVAL_SECONDS)
+                    }
+                    className={`rounded-xl border p-3 text-left text-xs transition ${
+                      shrinkInterval === FAST_OUTDOOR_SHRINK_INTERVAL_SECONDS
+                        ? 'border-cyan-400 bg-cyan-400/15 text-white'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-300'
+                    }`}
+                  >
+                    <div className="font-bold">Quick Outdoor Skirmish (90s / stage)</div>
+                    <div className="mt-0.5 text-slate-400">
+                      Fast 5-minute outdoor round with friends
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShrinkInterval(DEFAULT_SHRINK_INTERVAL_SECONDS)}
+                    className={`rounded-xl border p-3 text-left text-xs transition ${
+                      shrinkInterval === DEFAULT_SHRINK_INTERVAL_SECONDS
+                        ? 'border-cyan-400 bg-cyan-400/15 text-white'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-300'
+                    }`}
+                  >
+                    <div className="font-bold">Standard Battle Royale (8 min / stage)</div>
+                    <div className="mt-0.5 text-slate-400">
+                      Classic 24-minute multi-stage royale
+                    </div>
+                  </button>
+                </div>
+              </div>
+            ) : (
               <div className="space-y-4 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
                   <Sliders className="h-4 w-4" />
@@ -277,24 +372,6 @@ function CreateRoomInner() {
                   </div>
                   <div>
                     <label className="mb-1 block text-xs text-slate-300">
-                      Stationary Arena Size (8–32m)
-                    </label>
-                    <input
-                      type="number"
-                      min={8}
-                      max={32}
-                      value={customSettings.playAreaSizeMeters}
-                      onChange={(e) =>
-                        setCustomSettings((s) => ({
-                          ...s,
-                          playAreaSizeMeters: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs text-slate-300">
                       Zone Damage / Sec
                     </label>
                     <input
@@ -313,38 +390,22 @@ function CreateRoomInner() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-6 pt-1 text-xs text-slate-200">
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={customSettings.friendlyFire}
-                      onChange={(e) =>
-                        setCustomSettings((s) => ({
-                          ...s,
-                          friendlyFire: e.target.checked,
-                        }))
-                      }
-                      className="h-4 w-4 rounded accent-cyan-400"
-                    />
-                    Enable Friendly Fire
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={customSettings.requireCalibration}
-                      onChange={(e) =>
-                        setCustomSettings((s) => ({
-                          ...s,
-                          requireCalibration: e.target.checked,
-                        }))
-                      }
-                      className="h-4 w-4 rounded accent-cyan-400"
-                    />
-                    Require AR Arena Calibration Before Combat
-                  </label>
-                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={customSettings.friendlyFire}
+                    onChange={(e) =>
+                      setCustomSettings((s) => ({
+                        ...s,
+                        friendlyFire: e.target.checked,
+                      }))
+                    }
+                    className="h-4 w-4 rounded accent-cyan-400"
+                  />
+                  Enable Friendly Fire
+                </label>
               </div>
-            ) : null}
+            )}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>

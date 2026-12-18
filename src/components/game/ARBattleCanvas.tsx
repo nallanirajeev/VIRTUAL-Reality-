@@ -5,273 +5,225 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { WebXRSessionRig } from '@/components/ar/WebXRSessionRig';
 import { SafeZoneBoundary3D } from '@/components/game/SafeZoneBoundary3D';
-import { VirtualAvatar3D } from '@/components/game/VirtualAvatar3D';
-import { arenaToWorldCoordinates } from '@/features/ar-engine/calibration';
 import type {
-  ArenaCalibrationState,
   ComputedZoneState,
-  MatchPlayerState,
   RealtimeCombatVisualEvent,
   Vector3Tuple,
 } from '@/types/game';
 
 export interface ActiveProjectileEffect {
   id: string;
-  start: Vector3Tuple;
-  end: Vector3Tuple;
+  /** Screen-space normalized hit destination [0..1] in camera feed */
+  targetScreenX: number;
+  targetScreenY: number;
+  distanceMeters: number;
   color: string;
+  hitConfirmed: boolean;
   createdAtMs: number;
 }
 
 interface ARBattleCanvasProps {
-  currentUserId: string;
-  players: MatchPlayerState[];
-  isTeamMode: boolean;
-  myTeamNumber: number;
-  calibration: ArenaCalibrationState;
   zoneState: ComputedZoneState;
   playAreaSizeMeters: number;
   ambientLightColor: string;
   ambientLightIntensity: number;
   highQualityGraphics: boolean;
   localArenaPosition: Vector3Tuple;
-  lookYaw: number;
+  headingDeg: number;
   lookPitch: number;
   recoilImpulse: number;
+  isReloading: boolean;
   projectiles: ActiveProjectileEffect[];
-  hitFlashes: Record<string, number>;
   webxrSession?: XRSession | null;
-  xrManagerRef?: React.RefObject<THREE.WebXRManager | null>;
-  onWebXRPlaneSelect?: (hitOrigin: Vector3Tuple) => void;
   onWebXREnded?: () => void;
-  onCameraAimChange?: (aim: {
-    originArena: Vector3Tuple;
-    directionArena: Vector3Tuple;
-    lockedTargetId: string | null;
-  }) => void;
 }
 
-function ProjectileTracer({ effect }: { effect: ActiveProjectileEffect }) {
-  const meshRef = useRef<THREE.Mesh | null>(null);
-  const impactRef = useRef<THREE.Mesh | null>(null);
+/**
+ * Projects a plasma laser bolt + impact shockwave burst directly onto the
+ * real person's screen position in the camera view.
+ */
+function CameraSpaceLaserFX({ effect }: { effect: ActiveProjectileEffect }) {
+  const { camera } = useThree();
+  const boltRef = useRef<THREE.Mesh | null>(null);
+  const shockRef = useRef<THREE.Mesh | null>(null);
+  const ringRef = useRef<THREE.Mesh | null>(null);
 
   useFrame(() => {
     const elapsed = (Date.now() - effect.createdAtMs) / 260;
     const t = Math.max(0, Math.min(1, elapsed));
-    if (meshRef.current) {
-      meshRef.current.position.set(
-        effect.start.x + (effect.end.x - effect.start.x) * t,
-        effect.start.y + (effect.end.y - effect.start.y) * t,
-        effect.start.z + (effect.end.z - effect.start.z) * t
-      );
+
+    // Origin near bottom-right first-person weapon muzzle in camera view
+    const ndcTargetX = (effect.targetScreenX - 0.5) * 2;
+    const ndcTargetY = (0.5 - effect.targetScreenY) * 2;
+
+    const muzzleVec = new THREE.Vector3(0.32, -0.28, -0.55).applyQuaternion(
+      camera.quaternion
+    );
+    const muzzleWorld = camera.position.clone().add(muzzleVec);
+
+    const targetDir = new THREE.Vector3(ndcTargetX, ndcTargetY, 0.5)
+      .unproject(camera)
+      .sub(camera.position)
+      .normalize();
+
+    const visualRange = Math.max(3.5, Math.min(18, effect.distanceMeters));
+    const targetWorld = camera.position
+      .clone()
+      .addScaledVector(targetDir, visualRange);
+
+    if (boltRef.current) {
+      boltRef.current.position.lerpVectors(muzzleWorld, targetWorld, t);
+      boltRef.current.lookAt(targetWorld);
+      boltRef.current.visible = t < 0.85;
     }
-    if (impactRef.current) {
-      const scale = t > 0.65 ? (1.2 - t) * 2.2 : 0.01;
-      impactRef.current.scale.setScalar(Math.max(0.01, scale));
+
+    if (shockRef.current) {
+      shockRef.current.position.copy(targetWorld);
+      const scale = t > 0.55 ? (1.15 - t) * (effect.hitConfirmed ? 2.4 : 1.1) : 0.01;
+      shockRef.current.scale.setScalar(Math.max(0.01, scale));
+      shockRef.current.visible = t >= 0.55 && t < 1;
+    }
+
+    if (ringRef.current) {
+      ringRef.current.position.copy(targetWorld);
+      ringRef.current.quaternion.copy(camera.quaternion);
+      const ringScale = t > 0.55 ? (t - 0.5) * (effect.hitConfirmed ? 3.2 : 1.5) : 0.01;
+      ringRef.current.scale.setScalar(Math.max(0.01, ringScale));
+      ringRef.current.visible = t >= 0.55 && t < 1;
     }
   });
 
   return (
     <group>
-      <mesh ref={meshRef} position={[effect.start.x, effect.start.y, effect.start.z]}>
-        <sphereGeometry args={[0.075, 10, 10]} />
+      <mesh ref={boltRef}>
+        <cylinderGeometry args={[0.025, 0.04, 0.9, 8]} />
         <meshBasicMaterial color={effect.color} />
       </mesh>
-      <mesh ref={impactRef} position={[effect.end.x, effect.end.y, effect.end.z]}>
-        <sphereGeometry args={[0.24, 12, 12]} />
-        <meshBasicMaterial color={effect.color} transparent opacity={0.75} />
+      <mesh ref={shockRef}>
+        <sphereGeometry args={[0.25, 12, 12]} />
+        <meshBasicMaterial color={effect.color} transparent opacity={0.85} />
+      </mesh>
+      <mesh ref={ringRef}>
+        <ringGeometry args={[0.22, 0.34, 24]} />
+        <meshBasicMaterial
+          color={effect.hitConfirmed ? '#f43f5e' : '#38bdf8'}
+          transparent
+          opacity={0.85}
+          side={THREE.DoubleSide}
+        />
       </mesh>
     </group>
   );
 }
 
 function SceneController({
-  currentUserId,
-  players,
-  isTeamMode,
-  myTeamNumber,
-  calibration,
   zoneState,
   playAreaSizeMeters,
   ambientLightColor,
   ambientLightIntensity,
   highQualityGraphics,
   localArenaPosition,
-  lookYaw,
+  headingDeg,
   lookPitch,
   recoilImpulse,
+  isReloading,
   projectiles,
-  hitFlashes,
   webxrSession = null,
   xrManagerRef,
-  onWebXRPlaneSelect,
   onWebXREnded,
-  onCameraAimChange,
-}: ARBattleCanvasProps) {
+}: ARBattleCanvasProps & {
+  xrManagerRef: React.RefObject<THREE.WebXRManager | null>;
+}) {
   const { camera, gl } = useThree();
   const weaponGroupRef = useRef<THREE.Group | null>(null);
-  const lastReportRef = useRef(0);
+  const muzzleFlashRef = useRef<THREE.Mesh | null>(null);
 
   useFrame((state) => {
-    const eyeArena: Vector3Tuple = {
-      x: localArenaPosition.x,
-      y: localArenaPosition.y + 1.48,
-      z: localArenaPosition.z,
-    };
+    const yawRad = -(headingDeg * Math.PI) / 180;
 
-    // Only override camera pose in non-WebXR Camera/Sensor mode
     if (!gl.xr.isPresenting) {
-      const worldEye = arenaToWorldCoordinates(eyeArena, calibration);
-      camera.position.set(worldEye.x, worldEye.y, worldEye.z);
-
-      const euler = new THREE.Euler(
-        lookPitch,
-        lookYaw + calibration.yawOffsetRad,
-        0,
-        'YXZ'
-      );
+      camera.position.set(localArenaPosition.x, 1.55, localArenaPosition.z);
+      const euler = new THREE.Euler(lookPitch, yawRad, 0, 'YXZ');
       camera.quaternion.setFromEuler(euler);
     }
 
-    // Position first-person virtual carbine relative to camera
     if (weaponGroupRef.current) {
-      const recoilOffset = Math.max(0, 1 - (Date.now() - recoilImpulse) / 140) * 0.08;
+      const sinceShot = Date.now() - recoilImpulse;
+      const recoilOffset = Math.max(0, 1 - sinceShot / 140) * 0.09;
+      const reloadTilt = isReloading ? -0.45 : 0;
+
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
       const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
       const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
 
       const gunPos = camera.position
         .clone()
-        .addScaledVector(forward, 0.45 - recoilOffset)
-        .addScaledVector(right, 0.22)
-        .addScaledVector(up, -0.18 + Math.sin(state.clock.elapsedTime * 2) * 0.004);
+        .addScaledVector(forward, 0.48 - recoilOffset)
+        .addScaledVector(right, 0.23)
+        .addScaledVector(up, -0.2 + Math.sin(state.clock.elapsedTime * 2.4) * 0.004);
 
       weaponGroupRef.current.position.copy(gunPos);
       weaponGroupRef.current.quaternion.copy(camera.quaternion);
-    }
+      weaponGroupRef.current.rotateX(reloadTilt + recoilOffset * 1.4);
 
-    // Compute Arena-space aim direction & reticle lock-on at ~20Hz
-    const now = performance.now();
-    if (onCameraAimChange && now - lastReportRef.current > 50) {
-      lastReportRef.current = now;
-      const worldDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-      const cosInv = Math.cos(-calibration.yawOffsetRad);
-      const sinInv = Math.sin(-calibration.yawOffsetRad);
-      const dirArena: Vector3Tuple = {
-        x: worldDir.x * cosInv - worldDir.z * sinInv,
-        y: worldDir.y,
-        z: worldDir.x * sinInv + worldDir.z * cosInv,
-      };
-
-      // Find closest alive opponent along center crosshair
-      let bestTargetId: string | null = null;
-      let bestScore = 0.85;
-      for (const p of players) {
-        if (p.userId === currentUserId || !p.isAlive) continue;
-        const toEnemy = new THREE.Vector3(
-          p.posX - eyeArena.x,
-          p.posY + 1.0 - eyeArena.y,
-          p.posZ - eyeArena.z
-        );
-        const dist = toEnemy.length();
-        if (dist > 28 || dist < 0.2) continue;
-        toEnemy.normalize();
-        const dot =
-          toEnemy.x * dirArena.x + toEnemy.y * dirArena.y + toEnemy.z * dirArena.z;
-        const lateralError = Math.sqrt(Math.max(0, 1 - dot * dot)) * dist;
-        if (dot > 0.7 && lateralError < bestScore) {
-          bestScore = lateralError;
-          bestTargetId = p.userId;
-        }
+      if (muzzleFlashRef.current) {
+        muzzleFlashRef.current.visible = sinceShot >= 0 && sinceShot < 90;
       }
-
-      onCameraAimChange({
-        originArena: eyeArena,
-        directionArena: dirArena,
-        lockedTargetId: bestTargetId,
-      });
     }
   });
-
-  const arenaWorldPos: [number, number, number] = [
-    calibration.originOffset.x,
-    calibration.originOffset.y,
-    calibration.originOffset.z,
-  ];
 
   return (
     <>
       <ambientLight color={ambientLightColor} intensity={ambientLightIntensity} />
       <directionalLight
-        position={[6, 12, 6]}
-        intensity={1.3}
+        position={[12, 24, 12]}
+        intensity={1.35}
         castShadow={highQualityGraphics}
       />
 
-      {xrManagerRef ? (
-        <WebXRSessionRig
-          session={webxrSession}
-          xrManagerRef={xrManagerRef}
-          onPlaneSelect={onWebXRPlaneSelect}
-          onSessionEnded={onWebXREnded}
-        />
-      ) : null}
+      <WebXRSessionRig
+        session={webxrSession}
+        xrManagerRef={xrManagerRef}
+        onSessionEnded={onWebXREnded}
+      />
 
-      {/* Shared Calibrated Arena Root */}
-      <group position={arenaWorldPos} rotation={[0, calibration.yawOffsetRad, 0]}>
-        {/* Shadow & depth-grounding plane over live camera floor */}
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.001, 0]} receiveShadow>
-          <planeGeometry args={[playAreaSizeMeters, playAreaSizeMeters]} />
-          <shadowMaterial transparent opacity={0.35} />
-        </mesh>
+      {/* Real-World GPS-Aligned AR Safe Zone Energy Boundary */}
+      <SafeZoneBoundary3D
+        zoneState={zoneState}
+        playAreaSizeMeters={playAreaSizeMeters}
+      />
 
-        <SafeZoneBoundary3D
-          zoneState={zoneState}
-          playAreaSizeMeters={playAreaSizeMeters}
-        />
-
-        {players
-          .filter((p) => p.userId !== currentUserId)
-          .map((player) => (
-            <VirtualAvatar3D
-              key={player.userId}
-              player={player}
-              isTeammate={isTeamMode && player.teamNumber === myTeamNumber}
-              isTeamMode={isTeamMode}
-              hitFlashAtMs={hitFlashes[player.userId] ?? 0}
-            />
-          ))}
-
-        {projectiles.map((effect) => (
-          <ProjectileTracer key={effect.id} effect={effect} />
-        ))}
-      </group>
-
-      {/* First-Person Virtual Energy Weapon */}
+      {/* First-Person Virtual Energy Carbine */}
       <group ref={weaponGroupRef}>
         <mesh position={[0, 0, -0.1]}>
-          <boxGeometry args={[0.06, 0.08, 0.36]} />
-          <meshStandardMaterial color="#0f172a" metalness={0.8} roughness={0.25} />
+          <boxGeometry args={[0.06, 0.085, 0.38]} />
+          <meshStandardMaterial color="#0f172a" metalness={0.85} roughness={0.22} />
         </mesh>
-        <mesh position={[0, 0.045, -0.18]}>
-          <boxGeometry args={[0.025, 0.02, 0.22]} />
+        <mesh position={[0, 0.048, -0.18]}>
+          <boxGeometry args={[0.024, 0.02, 0.24]} />
           <meshStandardMaterial
             color="#22d3ee"
             emissive="#22d3ee"
-            emissiveIntensity={1.6}
+            emissiveIntensity={1.8}
           />
         </mesh>
+        <mesh ref={muzzleFlashRef} position={[0, 0.02, -0.34]} visible={false}>
+          <sphereGeometry args={[0.07, 8, 8]} />
+          <meshBasicMaterial color="#67e8f9" />
+        </mesh>
       </group>
+
+      {projectiles.map((effect) => (
+        <CameraSpaceLaserFX key={effect.id} effect={effect} />
+      ))}
     </>
   );
 }
 
 export function ARBattleCanvas(props: ARBattleCanvasProps) {
-  const dragRef = useRef<{ x: number; y: number } | null>(null);
   const xrManagerRef = useRef<THREE.WebXRManager | null>(null);
 
   useEffect(() => {
-    // Prevent accidental scroll pull-to-refresh during touch aiming
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
@@ -280,20 +232,12 @@ export function ARBattleCanvas(props: ARBattleCanvasProps) {
   }, []);
 
   return (
-    <div
-      className="fixed inset-0 z-10 touch-none"
-      onPointerDown={(e) => {
-        dragRef.current = { x: e.clientX, y: e.clientY };
-      }}
-      onPointerUp={() => {
-        dragRef.current = null;
-      }}
-    >
+    <div className="pointer-events-none fixed inset-0 z-10">
       <Canvas
         shadows={props.highQualityGraphics}
         dpr={props.highQualityGraphics ? [1, 2] : 1}
         gl={{ alpha: true, antialias: true, powerPreference: 'high-performance' }}
-        camera={{ fov: 65, near: 0.08, far: 120 }}
+        camera={{ fov: 64, near: 0.08, far: 400 }}
         onCreated={({ gl }) => {
           gl.xr.enabled = true;
           gl.xr.setReferenceSpaceType('local-floor');
@@ -306,14 +250,19 @@ export function ARBattleCanvas(props: ARBattleCanvasProps) {
   );
 }
 
-export function toActiveProjectile(
-  ev: RealtimeCombatVisualEvent
+export function toCameraProjectile(
+  ev: RealtimeCombatVisualEvent,
+  screenX = 0.5,
+  screenY = 0.5,
+  distanceMeters = 10
 ): ActiveProjectileEffect {
   return {
     id: ev.eventId,
-    start: ev.origin,
-    end: ev.hitPoint,
+    targetScreenX: screenX,
+    targetScreenY: screenY,
+    distanceMeters,
     color: ev.weaponColor,
+    hitConfirmed: ev.damage > 0,
     createdAtMs: ev.ts,
   };
 }

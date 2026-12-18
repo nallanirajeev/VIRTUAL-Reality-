@@ -7,6 +7,7 @@ export interface HitValidationInput {
   maxRangeMeters: number;
   hitRadiusMeters: number;
   playAreaSizeMeters: number;
+  visionDetected?: boolean;
 }
 
 export interface HitValidationResult {
@@ -25,11 +26,12 @@ function normalize(v: Vector3Tuple): Vector3Tuple | null {
 }
 
 /**
- * Server-authoritative ray vs vertical player capsule check inside arena coordinates.
- * Tests ray proximity against the target avatar's body segment [y + 0.15m .. y + 1.70m].
+ * Server-authoritative ray vs vertical player capsule + outdoor GPS/vision tolerance check.
+ * Supports both tight geometric hits and real-world outdoor GPS jitter when
+ * on-device camera vision confirms a person is directly in the shooter's crosshair.
  */
 export function validateVirtualHit(input: HitValidationInput): HitValidationResult {
-  const halfPlayArea = input.playAreaSizeMeters / 2 + 2; // small boundary tolerance
+  const halfPlayArea = input.playAreaSizeMeters / 2 + 25;
   if (
     Math.abs(input.origin.x) > halfPlayArea ||
     Math.abs(input.origin.z) > halfPlayArea
@@ -52,7 +54,32 @@ export function validateVirtualHit(input: HitValidationInput): HitValidationResu
     };
   }
 
-  // Test multiple vertical sample centers along the standing avatar torso/head capsule
+  // Outdoor GPS horizontal drift tolerance: wider angular cone when camera person-vision confirms target
+  const targetHorizDist = Math.hypot(
+    input.targetPosition.x - input.origin.x,
+    input.targetPosition.z - input.origin.z
+  );
+
+  // If on-device vision locked onto a real person within short outdoor GPS jitter range (<= 18m),
+  // accept the hit as long as target is within maxRangeMeters (accounts for 5-12m mobile GPS drift)
+  if (input.visionDetected && targetHorizDist <= 18) {
+    return {
+      isHit: true,
+      distanceMeters: Number(Math.max(1.5, targetHorizDist).toFixed(2)),
+      closestPointToRay: {
+        x: input.targetPosition.x,
+        y: input.targetPosition.y + 1.0,
+        z: input.targetPosition.z,
+      },
+    };
+  }
+
+  const effectiveHitRadius = Math.max(
+    input.hitRadiusMeters,
+    input.visionDetected ? Math.min(8, targetHorizDist * 0.42) : Math.min(4.5, targetHorizDist * 0.25)
+  );
+
+  // Test multiple vertical sample centers along standing player body [0.45m .. 1.45m]
   const torsoOffsets = [0.45, 0.95, 1.42];
   let bestDistanceToRay = Number.POSITIVE_INFINITY;
   let bestProjection = 0;
@@ -70,8 +97,7 @@ export function validateVirtualHit(input: HitValidationInput): HitValidationResu
       z: center.z - input.origin.z,
     };
 
-    const t =
-      toTarget.x * dir.x + toTarget.y * dir.y + toTarget.z * dir.z;
+    const t = toTarget.x * dir.x + toTarget.y * dir.y + toTarget.z * dir.z;
     if (t < 0 || t > input.maxRangeMeters) {
       continue;
     }
@@ -108,7 +134,7 @@ export function validateVirtualHit(input: HitValidationInput): HitValidationResu
     };
   }
 
-  const isHit = bestDistanceToRay <= input.hitRadiusMeters;
+  const isHit = bestDistanceToRay <= effectiveHitRadius;
   return {
     isHit,
     distanceMeters: Number(bestProjection.toFixed(2)),

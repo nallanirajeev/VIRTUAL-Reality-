@@ -27,6 +27,10 @@ export async function POST(req: NextRequest) {
       gameMode: parsed.data.gameMode,
       password: parsed.data.password,
       requiresPasswordOnQr: parsed.data.requiresPasswordOnQr,
+      arenaCenterLat: parsed.data.arenaCenterLat,
+      arenaCenterLng: parsed.data.arenaCenterLng,
+      arenaRadiusMeters: parsed.data.arenaRadiusMeters,
+      zoneShrinkIntervalSeconds: parsed.data.zoneShrinkIntervalSeconds,
       customSettings: parsed.data.customSettings,
     });
 

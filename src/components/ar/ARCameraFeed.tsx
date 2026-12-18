@@ -3,29 +3,38 @@
 import { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { estimateArenaCalibrationFromQr } from '@/features/ar-engine/calibration';
+import type { DetectedPersonBox } from '@/features/ar-engine/geo';
+import { PersonVisionDetector } from '@/features/ar-engine/person-detector';
 import { parseCalibrationMarkerPayload } from '@/lib/qr/qr-service';
 import type { ArenaCalibrationState } from '@/types/game';
 
 interface ARCameraFeedProps {
   active: boolean;
+  detectPersons: boolean;
   scanCalibrationQr: boolean;
   playAreaSizeMeters: number;
   onCameraStatus: (status: 'active' | 'denied' | 'unsupported', reason?: string) => void;
   onLightEstimate?: (ambientColorHex: string, intensity: number) => void;
+  onPersonsDetected?: (boxes: DetectedPersonBox[]) => void;
+  onVisionStatus?: (status: 'loading' | 'ready' | 'unavailable') => void;
   onQrCalibrated?: (calibration: ArenaCalibrationState) => void;
 }
 
 export function ARCameraFeed({
   active,
+  detectPersons,
   scanCalibrationQr,
   playAreaSizeMeters,
   onCameraStatus,
   onLightEstimate,
+  onPersonsDetected,
+  onVisionStatus,
   onQrCalibrated,
 }: ARCameraFeedProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const visionRef = useRef<PersonVisionDetector | null>(null);
   const [hasStream, setHasStream] = useState(false);
 
   useEffect(() => {
@@ -87,9 +96,58 @@ export function ARCameraFeed({
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
-      setHasStream(false);
+      setTimeout(() => setHasStream(false), 0);
     };
   }, [active, onCameraStatus]);
+
+  // On-device real-person vision detection loop (~15 FPS)
+  useEffect(() => {
+    if (!active || !hasStream || !detectPersons) return;
+
+    let cancelled = false;
+    let rafId: number | null = null;
+    let lastInferMs = 0;
+
+    async function startVision() {
+      onVisionStatus?.('loading');
+      if (!visionRef.current) {
+        visionRef.current = new PersonVisionDetector();
+      }
+      const ok = await visionRef.current.init();
+      if (cancelled) return;
+      if (!ok) {
+        onVisionStatus?.('unavailable');
+        return;
+      }
+      onVisionStatus?.('ready');
+
+      const loop = (now: number) => {
+        if (cancelled) return;
+        const video = videoRef.current;
+        if (video && now - lastInferMs >= 65) {
+          lastInferMs = now;
+          const boxes = visionRef.current?.detectFrame(video, performance.now()) ?? [];
+          onPersonsDetected?.(boxes);
+        }
+        rafId = requestAnimationFrame(loop);
+      };
+      rafId = requestAnimationFrame(loop);
+    }
+
+    void startVision();
+
+    return () => {
+      cancelled = true;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [active, hasStream, detectPersons, onPersonsDetected, onVisionStatus]);
+
+  useEffect(() => {
+    return () => {
+      visionRef.current?.dispose();
+      visionRef.current = null;
+    };
+  }, []);
 
   // Lighting estimation + optional QR calibration scan loop
   useEffect(() => {
@@ -105,7 +163,6 @@ export function ARCameraFeed({
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
 
-      // 1) Low-cost ambient lighting estimation
       if (onLightEstimate) {
         canvas.width = 32;
         canvas.height = 18;
@@ -130,7 +187,6 @@ export function ARCameraFeed({
         onLightEstimate(`#${toHex(rAvg)}${toHex(gAvg)}${toHex(bAvg)}`, intensity);
       }
 
-      // 2) Shared-world QR calibration scan when calibration overlay is active
       if (scanCalibrationQr && onQrCalibrated) {
         const w = Math.min(540, video.videoWidth);
         const h = Math.round((video.videoHeight / video.videoWidth) * w);

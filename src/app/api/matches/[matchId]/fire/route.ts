@@ -37,6 +37,7 @@ export async function POST(
       origin: parsed.data.origin,
       direction: parsed.data.direction,
       clientHitPoint: parsed.data.clientHitPoint,
+      visionDetected: parsed.data.visionDetected,
     });
 
     return NextResponse.json(result);

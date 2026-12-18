@@ -441,7 +441,7 @@ describe('Rooms, QR Invites, Authorization & Combat API Integration', () => {
     // 11. Safe-zone tick damages calibrated player standing outside safe zone
     const matchRow = mockState.db.matches.find((m) => m.id === matchId)!;
     matchRow.last_zone_tick_at = new Date(Date.now() - 2500).toISOString();
-    friendPlayer.pos_x = 12; // outside 8m radius stationary zone
+    friendPlayer.pos_x = 120; // outside 80m outdoor radius safe zone
     const tickRes = await tickMatch(
       new NextRequest(`http://localhost/api/matches/${matchId}/tick`, {
         method: 'POST',
